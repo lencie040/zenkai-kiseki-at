@@ -1,9 +1,9 @@
 // セーブデータ・ガチャ・ミッション・報酬
-import { CHARS, PLAYABLE, CARDS, FAMILY, boardFor, boardEffects, expToNext, cardMaxLv, cardLvCost, stageRewards, hardFirstClearBranch, BAL, STAGES } from './game.js';
+import { CHARS, PLAYABLE, CARDS, FAMILY, boardFor, boardEffects, expToNext, cardMaxLv, cardLvCost, stageRewards, hardFirstClearBranch, BAL, STAGES, DUP_MAX, dupCost } from './game.js';
 import { pick, todayStr, RARITIES } from './util.js';
 
 const KEY = 'zenkai_kiseki_at_save_v1';
-export const MAT_NAMES = { s: '軌跡の欠片・小', m: '軌跡の欠片・中', l: '軌跡の欠片・大', crystal: '虹の結晶', ink: '軌跡インク' };
+export const MAT_NAMES = { s: '軌跡の欠片・小', m: '軌跡の欠片・中', l: '軌跡の欠片・大', crystal: '虹の結晶', ink: '軌跡インク', wish: '虹の想い結晶' };
 const STARTERS = ['0001', '0002', '0003'];
 
 export let S = null;
@@ -20,12 +20,13 @@ function topBranch(kind) {
   for (const fam of Object.values(FAMILY)) for (const id of fam) if (!best || CHARS[id].rank > CHARS[best].rank) best = id;
   return best ? `${kind}:${best}` : null;
 }
-function newChar() { return { lv: 5, exp: 0, board: 0, slots: { s1: null, s2: null, ult: null, e1: null, e2: null, br: null } }; }
+function newChar() { return { lv: 5, exp: 0, board: 0, dup: 0, memo: 0, slots: { s1: null, s2: null, ult: null, e1: null, e2: null, br: null } }; }
 
 function fresh() {
   const s = {
     v: 1, gems: 3000, coins: 5000, gpt: 0,
-    mats: { s: 20, m: 0, l: 0, crystal: 0, ink: 20 },
+    mats: { s: 20, m: 0, l: 0, crystal: 0, ink: 20, wish: 0 },
+    dupRetro: true,
     chars: {}, cards: {}, nextUid: 1, party: [...STARTERS],
     stages: {}, counters: {}, claimed: {}, daily: { date: todayStr(), counters: {}, claimed: {} },
     settings: { sfx: true, hints: true }, created: Date.now(),
@@ -87,6 +88,7 @@ export function load() {
   for (const k in f) if (S[k] == null) S[k] = f[k];
   for (const k of Object.keys(MAT_NAMES)) S.mats[k] ??= 0;
   migrateStages();
+  dupRetro();
   syncWithSheet();
   if (S.daily.date !== todayStr()) S.daily = { date: todayStr(), counters: {}, claimed: {} };
   count('login', 0); dailyCount('login', 1, true);
@@ -102,6 +104,15 @@ function migrateStages() {
   const list = STAGES.filter((st) => !st.event);
   recs.forEach((r, i) => { if (list[i] && !S.stages[list[i].id]) S.stages[list[i].id] = { n: r.n, h: r.h ?? null }; });
 }
+// 凸の実装前に引いたガチャの分：どのキャラが被ったかは記録が無いので、
+// 引いた回数から被った数を見積もって、どのキャラにも使える「虹の想い結晶」で渡す（1回だけ）
+function dupRetro() {
+  if (S.dupRetro) return;
+  S.dupRetro = true;
+  const n = Math.ceil((S.counters.gacha || 0) / 5);
+  if (n > 0) { S.mats.wish += n; S.notice = { kind: 'dupRetro', n, pulls: S.counters.gacha }; }
+}
+export function takeNotice() { const n = S.notice; delete S.notice; if (n) save(); return n; }
 export function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 export function reset() { localStorage.removeItem(KEY); S = fresh(); load(); }
 export function exportSave() { return btoa(unescape(encodeURIComponent(JSON.stringify(S)))); }
@@ -135,9 +146,13 @@ export function addCard(cid, silent) {
 }
 export function addChar(id) {
   if (S.chars[id]) {
+    // 被ったら：そのキャラ専用の凸素材「想い結晶」＋育成素材
     const hi = CHARS[id].rank >= 10;
-    S.mats.l += hi ? 5 : 3; S.mats.crystal += hi ? 2 : 0; S.mats.m += 5;
-    return { dup: true };
+    const mats = { m: 5, l: hi ? 5 : 3, crystal: hi ? 2 : 0 };
+    addMats(mats);
+    S.chars[id].memo = (S.chars[id].memo || 0) + 1;
+    count('dupes');
+    return { dup: true, memo: 1, mats };
   }
   S.chars[id] = newChar();
   count('chars');
@@ -166,6 +181,22 @@ export function costText(cost) {
   if (cost.gems) parts.push(`💎${cost.gems}`);
   for (const k of Object.keys(MAT_NAMES)) if (cost[k]) parts.push(`${MAT_NAMES[k]}×${cost[k]}`);
   return parts.join(' ');
+}
+
+// ===== 凸 =====
+// 専用の想い結晶を優先して使い、無ければ虹の想い結晶を使う
+export function dupUp(charId) {
+  const cs = S.chars[charId];
+  const n = (cs.dup || 0) + 1;
+  if (n > DUP_MAX) return { err: 'すでに完凸です' };
+  const useMemo = (cs.memo || 0) > 0;
+  if (!useMemo && S.mats.wish <= 0) return { err: '想い結晶が足りません' };
+  if (!pay(dupCost(n))) return { err: 'コインが足りません' };
+  if (useMemo) cs.memo--; else S.mats.wish--;
+  cs.dup = n;
+  count('dup');
+  save();
+  return { ok: true, n, used: useMemo ? 'memo' : 'wish' };
 }
 
 // ===== 育成 =====
@@ -221,7 +252,7 @@ export function pickupFamily() {
   return fams[week % fams.length];
 }
 export const GACHA = {
-  char: { name: 'キャラ召喚', cost1: 300, cost10: 2700, pt: 3, desc: `全${PLAYABLE.length}キャラから召喚。★3(ランク10以上) 3%／★2(ランク7〜9) 17%。10連は★2以上1体確定。重複は育成素材に。` },
+  char: { name: 'キャラ召喚', cost1: 300, cost10: 2700, pt: 3, desc: `全${PLAYABLE.length}キャラから召喚。★3(ランク10以上) 3%／★2(ランク7〜9) 17%。10連は★2以上1体確定。被ったキャラは専用の凸素材「想い結晶」＋育成素材に。` },
   card: { name: 'カード召喚', cost1: 100, cost10: 900, pt: 1, desc: '技・必殺技・効果・世界線分岐カード。SSR 3.5% / UR 0.5%。10連はSR以上1枚確定。' },
   limited: { name: '期間限定：世界線ピックアップ', cost1: 150, cost10: 1350, pt: 2, desc: '今週のピックアップ系統の分岐カードが出やすい！SSR 7% / UR 1%。' },
 };
@@ -279,6 +310,7 @@ export function shopItems() {
   const items = [
     ...FAMILY[fam].map((t) => ({ kind: 'card', cid: 'br:' + t, cost: 200 })),
     ...FAMILY[fam].slice(0, 2).map((t) => ({ kind: 'card', cid: 'bx:' + t, cost: 450 })),
+    { kind: 'mat', key: 'wish', n: 1, cost: 300 },
     { kind: 'mat', key: 'crystal', n: 1, cost: 60 },
     { kind: 'mat', key: 'l', n: 5, cost: 40 },
     { kind: 'mat', key: 'ink', n: 20, cost: 20 },
@@ -314,6 +346,8 @@ export const MISSIONS = [
   ...[1, 5, 15].map((g, i) => M('hard' + g, `高難易度を${g}回クリア`, 'hardClear', g, [{ gems: 300 }, { card: famCard('bx', CHARS['0175']?.branchOf, '0175') || topBranch('bx') }, { gems: 1500, crystal: 5 }][i])),
   ...[10, 50, 100].map((g, i) => M('gacha' + g, `ガチャを${g}回引く`, 'gacha', g, [{ gems: 200 }, { gems: 500 }, { gems: 1000 }][i])),
   ...[5, 10, 20, 40].map((g, i) => M('own' + g, `キャラを${g}体集める`, 'ownChars', g, [{ gems: 200 }, { gems: 400 }, { gems: 800, crystal: 2 }, { gems: 2000, crystal: 5 }][i])),
+  ...[1, 5, 15, 30].map((g, i) => M('dup' + g, `キャラを${g}回凸する`, 'dup', g, [{ gems: 300 }, { wish: 1, gems: 300 }, { wish: 2, crystal: 3 }, { wish: 3, gems: 1500 }][i])),
+  ...[1, 10, 30].map((g, i) => M('dupes' + g, `キャラが${g}回被る`, 'dupes', g, [{ wish: 1 }, { wish: 1, l: 5 }, { wish: 2, crystal: 3 }][i])),
   M('noKO', 'ノーダメージKOでボスを倒す(★3クリア)', 'star3', 1, { gems: 300 }),
   M('dream', '夢特性を解放する', 'dream', 1, { gems: 1000, card: topBranch('bx') }),
 ];
@@ -365,6 +399,7 @@ export function applyBattleResult(stage, hard, result) {
     if (hard && stage.isVS) {
       const cid = hardFirstClearBranch(stage);
       addCard(cid); out.drops.push(cid);
+      S.mats.wish += 1; out.wish = 1; // エリアの主・イベントのHARD初回で虹の想い結晶
     }
     // ボスキャラが遊べるキャラなら初回で仲間に
     if (!hard && PLAYABLE.includes(stage.boss) && !S.chars[stage.boss]) { addChar(stage.boss); out.newChar = stage.boss; }

@@ -355,6 +355,27 @@ function buildForm(ch, L, bonus, hpMul) {
 }
 
 // プレイヤー側
+// ===== 凸（キャラの限界突破）=====
+// キャラが被るともらえる「想い結晶」で凸できる。1凸と完凸(5凸)は特に強い。
+export const DUP_MAX = 5;
+export const DUP_STEPS = [
+  { n: 1, name: '覚醒', big: true, text: '全能力+10%／戦闘開始時に必殺技ゲージ50%／必殺技の威力+25%' },
+  { n: 2, name: '2凸', text: '全能力+3%／技の待ち時間-8%' },
+  { n: 3, name: '3凸', text: '全能力+3%／会心率+8%' },
+  { n: 4, name: '4凸', text: '全能力+3%／受けるダメージ-8%' },
+  { n: 5, name: '真覚醒（完凸）', big: true, text: '全能力+15%／与えるダメージ+15%／戦闘不能になったとき1度だけHP50%で復活' },
+];
+export const dupCost = (n) => ({ coin: 4000 * n }); // n凸目に必要なコイン（＋想い結晶1つ）
+export function dupEffects(n = 0) {
+  const e = { stat: 0, startGauge: 0, ultMul: 0, cdr: 0, crit: 0, cut: 0, dmgUp: 0, revive: false };
+  if (n >= 1) { e.stat += 0.10; e.startGauge = 50; e.ultMul = 0.25; }
+  if (n >= 2) { e.stat += 0.03; e.cdr = 0.08; }
+  if (n >= 3) { e.stat += 0.03; e.crit = 0.08; }
+  if (n >= 4) { e.stat += 0.03; e.cut = 0.08; }
+  if (n >= 5) { e.stat += 0.15; e.dmgUp = 0.15; e.revive = true; }
+  return e;
+}
+
 export function buildSpec(state, charId) {
   const ch = CHARS[charId];
   const cs = state.chars[charId];
@@ -381,6 +402,12 @@ export function buildSpec(state, charId) {
   if (be.ability2) passives.push(...(ch.abilities[1] ? parseAbility(ch.abilities[1]) : [{ k: 'allStat', v: 0.05 }]));
   if (be.dream) passives.push(...(ch.dream ? parseAbility(ch.dream) : [{ k: 'allStat', v: 0.1 }]));
   for (const p of passives) if (p.k === 'allStat') { for (const k of STAT_KEYS) bonus[k] += p.v; }
+  // 凸
+  const dup = Math.min(DUP_MAX, cs.dup || 0);
+  const de = dupEffects(dup);
+  for (const k of STAT_KEYS) bonus[k] += de.stat;
+  extra.cdr += de.cdr; extra.crit += de.crit;
+  Object.assign(extra, { startGauge: de.startGauge, ultMul: de.ultMul, cut: de.cut, dmgUp: de.dmgUp, revive: de.revive });
   // 分岐カード
   let branch = null;
   const br = slotCards.br;
@@ -423,7 +450,7 @@ export function buildSpec(state, charId) {
   }
   return {
     charId, L: cs.lv, base: buildForm(ch, cs.lv, bonus, BAL.HP_PLAYER), passives, extra,
-    cardSkills: [skillOf('s1'), skillOf('s2')], ultCard, ultBoost: be.ult, dream: be.dream, branch,
+    cardSkills: [skillOf('s1'), skillOf('s2')], ultCard, ultBoost: be.ult, dream: be.dream, branch, dup,
   };
 }
 

@@ -481,3 +481,30 @@ textarea { width: 100%; font-family: monospace; }
 .art-stage { position: absolute; top: 4px; left: 4px; z-index: 2; font-size: .6rem; font-weight: 900; padding: 1px 6px; border-radius: 6px; background: linear-gradient(135deg, #ff7ad9, #7a8cff); color: #fff; box-shadow: 0 0 8px #ff7ad9aa; }
 .card .art-stage { top: 26px; }
 .stg { font-size: .66rem; font-weight: 900; padding: 0 6px; border-radius: 6px; background: linear-gradient(135deg, #ff7ad9, #7a8cff); color: #fff; }
+
+/* ===== 凸 ===== */
+.dupbox { padding: 12px 14px; border-radius: 14px; margin-bottom: 8px; }
+.dupbox.max { box-shadow: 0 0 0 1px #ffe27a88, 0 0 24px #ffc83d44 inset; }
+.dup-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dup-pips { display: flex; gap: 6px; }
+.dup-pips i { width: 14px; height: 14px; transform: rotate(45deg); border: 2px solid #ffffff55; background: #ffffff10; border-radius: 3px; }
+.dup-pips i.big { width: 18px; height: 18px; }
+.dup-pips i.on { background: linear-gradient(135deg, #fff6c4, #ffc83d 55%, #ff7a3d); border-color: #fff; box-shadow: 0 0 10px #ffc83d; }
+.dup-n { font-size: 1.25em; color: #ffe27a; text-shadow: 0 0 10px #ffc83d88; }
+.dup-have { margin-left: auto; display: flex; gap: 12px; font-size: .9em; align-items: center; }
+.dup-have > span { display: inline-flex; align-items: center; gap: 4px; }
+.dup-steps { display: grid; gap: 6px; margin: 10px 0; }
+.dstep { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 10px; background: #ffffff08; opacity: .62; }
+.dstep .dn { min-width: 3em; text-align: center; font-weight: 900; font-size: .85em; padding: 2px 6px; border-radius: 6px; background: #ffffff14; }
+.dstep b { display: block; font-size: .92em; }
+.dstep small { color: var(--muted, #aab); font-size: .8em; }
+.dstep.big { border: 1px solid #ffc83d55; background: linear-gradient(90deg, #ffc83d1a, #ff7ad91a); }
+.dstep.big .dn { background: linear-gradient(135deg, #ffe27a, #ff8a3d); color: #3a1a00; }
+.dstep.got { opacity: 1; }
+.dstep.got .dn::after { content: ' ✓'; }
+.dup-act { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.dup-act .costs { display: flex; gap: 6px; flex-wrap: wrap; }
+.dupmark, .dupb { font-size: .72em; font-weight: 900; padding: 1px 6px; border-radius: 6px; background: linear-gradient(135deg, #ffe27a, #ff8a3d); color: #3a1a00; }
+.dupmark { position: absolute; left: 4px; top: 4px; z-index: 2; }
+.dupmark.max, .dupb.max { background: linear-gradient(135deg, #ff7ad9, #ffe27a, #7affc8, #7a9cff); box-shadow: 0 0 8px #ffe27a; }
+.dupget { display: inline-flex; align-items: center; gap: 2px; font-size: .78em; flex-wrap: wrap; justify-content: center; }

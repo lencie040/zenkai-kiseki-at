@@ -25,6 +25,14 @@ const ITEMS = {
     <path d="M32 3 L50 20 L44 58 H20 L14 20 Z" fill="url(#gRb)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
     <path d="M14 20 H50 M32 3 V58 M20 58 L32 20 L44 58" fill="none" stroke="#ffffff99" stroke-width="1.5"/>
     <circle cx="24" cy="14" r="2.5" fill="#fff"/>`),
+  wish: () => svg(`${grad('gWish', [[0, '#fff4fb'], [0.35, '#ff9ad6'], [0.7, '#b07aff'], [1, '#5a8cff']], '1', '1')}
+    <path d="M32 58 C12 44 5 32 5 22 A13 13 0 0 1 32 15 A13 13 0 0 1 59 22 C59 32 52 44 32 58 Z" fill="url(#gWish)" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+    <path d="M32 15 L25 30 L32 52 L39 30 Z M5 22 L25 30 M59 22 L39 30" fill="none" stroke="#ffffffaa" stroke-width="1.5"/>
+    <path d="M14 18 l2 4 4 .6 -3 2.8 .8 4 -3.8 -2 -3.6 2 .7 -4 -3 -2.8 4.2 -.6z" fill="#fff"/>`),
+  memo: () => svg(`${grad('gMemo', [[0, '#fffbe0'], [0.5, '#ffd34f'], [1, '#ff7a3d']], '1', '1')}
+    <path d="M32 58 C12 44 5 32 5 22 A13 13 0 0 1 32 15 A13 13 0 0 1 59 22 C59 32 52 44 32 58 Z" fill="url(#gMemo)" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+    <path d="M32 15 L25 30 L32 52 L39 30 Z M5 22 L25 30 M59 22 L39 30" fill="none" stroke="#ffffffaa" stroke-width="1.5"/>
+    <circle cx="18" cy="22" r="3" fill="#fff"/>`),
   ink: () => svg(`${grad('gInk', [[0, '#7ad8ff'], [1, '#2a3aa8']])}
     <path d="M24 6 H40 V16 L50 28 V54 A4 4 0 0 1 46 58 H18 A4 4 0 0 1 14 54 V28 L24 16 Z" fill="#dfe8ff" stroke="#fff" stroke-width="2"/>
     <path d="M16 34 H48 V54 A3 3 0 0 1 45 56 H19 A3 3 0 0 1 16 54 Z" fill="url(#gInk)"/>

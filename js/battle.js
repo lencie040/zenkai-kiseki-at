@@ -140,6 +140,7 @@ class Unit {
     for (const p of this.passives()) {
       if (p.k === 'startShield') this.addBuff('shield', p.v, 10);
     }
+    this.gauge = this.spec.extra?.startGauge || 0; // 1凸：必殺技ゲージを持って戦闘開始
   }
   passives() {
     const p = this.spec.passives || [];
@@ -221,6 +222,7 @@ class Unit {
     }
     const ex = this.spec.extra || {};
     if (ex.type && ex.type[type]) m *= 1 + ex.type[type];
+    if (ex.dmgUp) m *= 1 + ex.dmgUp;
     if (this.formKey === 'branch' && this.spec.branch.ex) m *= 1.15;
     if (this.spec.dream) m *= 1.05;
     return m;
@@ -231,6 +233,7 @@ class Unit {
     for (const p of this.passives()) {
       if (p.k === 'dmgCut' && (!p.cond || (p.cond === 'fullHp' && this.hp >= this.maxHp))) m *= 1 - p.v;
     }
+    if (this.spec.extra?.cut) m *= 1 - this.spec.extra.cut;
     return m;
   }
   evadeChance() {
@@ -1080,6 +1083,7 @@ export class Battle {
     for (const p of src.passives()) if (p.k === 'crit') critR += p.v;
     const crit = Math.random() < critR;
     let dmg = base * stab * eff * (crit ? 1.5 : 1) * (0.9 + Math.random() * 0.15) * src.dmgMult(act.type) * tgt.takenMult();
+    if (act.ult && src.spec.extra?.ultMul) dmg *= 1 + src.spec.extra.ultMul;
     dmg *= src.team === 'enemy' ? BAL.DMG_ENEMY : BAL.DMG_PLAYER;
     dmg = Math.max(1, Math.round(dmg));
     tgt.hp -= dmg; tgt.flash = 0.1; tgt.hitsTaken++;
@@ -1122,6 +1126,14 @@ export class Battle {
   }
   kill(u, src, silent) {
     if (!u.alive) return;
+    // 完凸：1度だけ復活
+    if (u.team === 'ally' && !u.summoned && u.spec.extra?.revive && !u.revived) {
+      u.revived = true; u.hp = Math.round(u.maxHp * 0.5); u.inv = Math.max(u.inv, 2.5); u.stun = 0;
+      this.fxBurst(u.pos, '#ffe27a', 40, 5, 0.9); this.fxRing(u.pos, '#ffe27a', 0.4, 6, 0.7);
+      this.float(u.pos, '真覚醒：復活！', '#ffe27a', 1.6, false, true);
+      SFX.play('heal'); this.slow(0.3, 0.6);
+      return;
+    }
     u.alive = false; u.hp = 0;
     if (u.windup) this.removeTele(u.windup);
     if (!silent) { this.fxBurst(u.pos, typeColor(u.form.types[0]), 30, 4, 0.8); this.fxRing(u.pos, '#ffffff', 0.3, 3, 0.4); this.fxDot(new THREE.Vector3(u.pos.x, u.h * 0.5, u.pos.z), '#ffffff', u.h * 2.2, 0.35); }

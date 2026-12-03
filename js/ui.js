@@ -3,7 +3,7 @@ import {
   CHARS, PLAYABLE, FAMILY, CARDS, MOVES, CHAPTERS, STAGES, STAT_KEYS, STAT_NAMES, CARD_KIND_NAME, TYPES,
   boardFor, boardEffects, nodeLabel, calcStats, expToNext, buildSpec, canEquip, cardDesc, cardMaxLv, cardLvCost,
   stageWaves, stageRewards, innateMove, defaultUltMove, parseAbility,
- branchPath,
+ branchPath, DUP_MAX, DUP_STEPS, dupCost,
 } from './game.js';
 import * as SV from './save.js';
 import { Battle } from './battle.js';
@@ -163,6 +163,14 @@ function home() {
     </section>
     <section class="mats glass">${MAT_KEYS.map((k) => `<span title="${SV.MAT_NAMES[k]}">${ico(k)}<b>${fmt(s.mats[k])}</b><small>${SV.MAT_NAMES[k]}</small></span>`).join('')}</section>
     <p class="muted center small">クリア済みステージ ${cleared}/${STAGES.length} ・ 所持キャラ ${Object.keys(s.chars).length}/${PLAYABLE.length}</p>`, 'home');
+  const nt = SV.takeNotice();
+  if (nt?.kind === 'dupRetro') {
+    modal(`<h2>${ico('wish')} 凸が実装されました</h2>
+      <p>キャラが被ると、そのキャラ専用の凸素材「想い結晶」が手に入るようになりました。キャラ画面の「凸」で最大5回まで強化できます（1凸と完凸は特に強力）。</p>
+      <p>これまでに引いたガチャ（${fmt(nt.pulls)}回）の分として、どのキャラにも使える<b>虹の想い結晶 ×${nt.n}</b>をお届けしました。</p>
+      <p class="muted small">以前の被りは、どのキャラが被ったかの記録が残っていないため、引いた回数（5回につき1個）から換算しています。</p>
+      <div class="row center"><button class="btn primary" data-close>OK</button></div>`);
+  }
 }
 
 // ---------- ステージ ----------
@@ -259,7 +267,7 @@ function result(st, hard, r, out, before) {
       return `<div class="rc" style="--d:${0.2 + i * 0.15}s">${portraitHTML(CHARS[id], 'mini')}<div class="rc-i"><div>${esc(CHARS[id].name)}</div>
         <div>Lv${b.lv}${cs.lv > b.lv ? ` → <b class="up">Lv${cs.lv} LEVEL UP!</b>` : ''}</div><div class="expbar"><i style="--w:${pct}%"></i></div></div></div>`;
     }).join('')}</div>
-      <div class="rewards center">${rewardHTML({ coin: out.mats.coin, s: out.mats.s, m: out.mats.m, l: out.mats.l, crystal: out.mats.crystal, ink: out.mats.ink })}${out.first ? `<span class="cost first">${ico('gem')}${out.mats.firstGems} 初回</span>` : ''}</div>
+      <div class="rewards center">${rewardHTML({ coin: out.mats.coin, s: out.mats.s, m: out.mats.m, l: out.mats.l, crystal: out.mats.crystal, ink: out.mats.ink, wish: out.wish })}${out.first ? `<span class="cost first">${ico('gem')}${out.mats.firstGems} 初回</span>` : ''}</div>
       ${out.newChar ? `<div class="newchar">${portraitHTML(CHARS[out.newChar], 'mini')}<b>${esc(CHARS[out.newChar].name)}</b> が仲間になった！</div>` : ''}
       ${out.drops.length ? `<div class="card-row">${out.drops.map((c) => cardTile(c)).join('')}</div>` : ''}` : ''}
     <div class="row center"><button class="btn" data-go="home">ホーム</button>
@@ -303,8 +311,9 @@ function charCell(id, cls, attrs) {
   return `<div class="cg clickable ${cls} t${tierOf(id)}" ${attrs} style="--tc:${typeColor(c.types[0])}">${portraitHTML(c, 'mid')}
     <div class="cg-n">${esc(c.name)}</div><div class="cg-lv">${cs ? `Lv${cs.lv}` : '未所持'} ${tierStars(id)}</div>
     <div class="cg-types">${c.types.map((t) => `<i style="background:${typeColor(t)}" title="${esc(t)}"></i>`).join('')}</div>
-    ${FAMILY[id] ? `<span class="brmark" title="世界線分岐あり">${kindIcon('branch')}</span>` : ''}</div>`;
+    ${FAMILY[id] ? `<span class="brmark" title="世界線分岐あり">${kindIcon('branch')}</span>` : ''}${cs?.dup ? `<span class="dupmark ${cs.dup >= DUP_MAX ? 'max' : ''}">${dupLabel(cs.dup)}</span>` : ''}</div>`;
 }
+const dupLabel = (n) => (n >= DUP_MAX ? '完凸' : `${n}凸`);
 
 // ---------- キャラ ----------
 const CF = { own: 'owned', q: '', type: '', tier: '', sort: 'no', branch: false, limit: 120 };
@@ -389,6 +398,7 @@ function charDetail(id) {
     const maxStat = Math.max(...STAT_KEYS.map((k) => c[k]), 150);
     body = `<div class="stat-wrap glass">${radar(c)}<div class="stat-table">${STAT_KEYS.map((k) => `<div class="sr"><span class="sn">${statIcon(k)}${STAT_NAMES[k]}</span><span class="bar"><i style="width:${(c[k] / maxStat) * 100}%"></i></span><b>${c[k]}</b><span class="rv">${fmt(k === 'H' ? (spec ? spec.base.maxHp : real.H) : real[k])}</span></div>`).join('')}
       <div class="muted small">左：種族値（シート）合計${STAT_KEYS.reduce((t, k) => t + c[k], 0)}／右：Lv${L}の実数値${owned ? '（ボード・カード込み）' : ''}${c.estimated ? '<br>※能力値が空欄のため元キャラから推定' : ''}</div></div></div>
+      ${dupHTML(s, c, cs)}
       <h3>特性</h3>
       ${c.abilities.map((a, i) => `<div class="ab ${owned && (i === 0 || be.ability2) ? '' : 'lock'}"><b>「${esc(a.name)}」</b> ${i === 1 ? '<small class="muted">ボード段階2で解放</small>' : ''}<div>${esc(a.text)}</div><div class="eff">⚔ ${effText(parseAbility(a))}</div></div>`).join('') || '<p class="muted">なし</p>'}
       ${c.dream ? `<div class="ab dream ${be.dream ? '' : 'lock'}"><b>夢特性「${esc(c.dream.name)}」</b> <small class="muted">ボード「極」で解放</small><div>${esc(c.dream.text)}</div><div class="eff">⚔ ${effText(parseAbility(c.dream))}</div></div>` : ''}
@@ -425,16 +435,40 @@ function charDetail(id) {
   page(`<button class="btn sm ghost" data-go="chars">← 一覧</button>
     <section class="cd-head" style="--c1:${c1};--c2:${c2};--tc:${typeColor(c.types[0])}"><div class="cd-pt">${portraitHTML(c, 'big')}</div>
       <div class="cd-info"><div class="cd-no">No.${esc(c.id)} ${tierStars(id)}</div><h2>${esc(c.name)}</h2><div>${typeChips(c.types)} ${rankBadge(c.rank)}</div>
-      ${owned ? `<div class="cd-lv">Lv <b>${cs.lv}</b> ・ ボード ${cs.board}/${boardFor(c).length}</div>` : '<div class="muted">未所持（ガチャ・ステージ初回クリア・交換所で入手）</div>'}</div></section>
+      ${owned ? `<div class="cd-lv">Lv <b>${cs.lv}</b> ・ ボード ${cs.board}/${boardFor(c).length}${cs.dup ? ` ・ <span class="dupb ${cs.dup >= DUP_MAX ? 'max' : ''}">${dupLabel(cs.dup)}</span>` : ''}</div>` : '<div class="muted">未所持（ガチャ・ステージ初回クリア・交換所で入手）</div>'}</div></section>
     <div class="tabs">${tabs.map((t) => `<button class="${detailTab === t ? 'on' : ''}" data-dt="${t}">${tabName[t]}</button>`).join('')}</div>
     <section class="cd-body">${body}</section>`);
   app.querySelectorAll('[data-dt]').forEach((b) => (b.onclick = () => { detailTab = b.dataset.dt; charDetail(id); }));
+  const db = document.getElementById('dupBtn');
+  if (db) db.onclick = () => {
+    const r = SV.dupUp(id);
+    if (r.err) { toast(r.err); return; }
+    const st = DUP_STEPS[r.n - 1];
+    SFX.play(st.big ? 'rare' : 'unlock');
+    toast(`${dupLabel(r.n)}！${st.big ? `「${st.name}」` : ''} ${st.text}`);
+    charDetail(id);
+  };
   const ub = document.getElementById('unlockBtn');
   if (ub) ub.onclick = () => { const r = SV.unlockNode(id); if (r.err) toast(r.err); else { SFX.play('unlock'); toast(`解放：${nodeLabel(r.node)}`); } charDetail(id); };
   app.querySelectorAll('.slot[data-slot]').forEach((el) => {
     if (el.classList.contains('locked')) return;
     el.onclick = () => pickCard(id, el.dataset.slot, el.dataset.kind);
   });
+}
+function dupHTML(s, c, cs) {
+  const n = cs ? cs.dup || 0 : 0, memo = cs ? cs.memo || 0 : 0;
+  const next = cs && n < DUP_MAX ? dupCost(n + 1) : null;
+  const hasMat = memo > 0 || s.mats.wish > 0;
+  return `<h3>凸 <small class="muted">キャラが被ると手に入る「想い結晶」で強化</small></h3>
+    <div class="dupbox glass ${n >= DUP_MAX ? 'max' : ''}">
+      <div class="dup-head"><div class="dup-pips">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= n ? 'on' : ''} ${i === 1 || i === 5 ? 'big' : ''}"></i>`).join('')}</div>
+        <b class="dup-n">${n ? dupLabel(n) : '未凸'}</b>
+        ${cs ? `<span class="dup-have"><span title="${esc(c.name)}の想い結晶（このキャラ専用）">${ico('memo')}専用 <b>${memo}</b></span><span title="虹の想い結晶（どのキャラにも使える）">${ico('wish')}虹 <b>${s.mats.wish}</b></span></span>` : ''}</div>
+      <div class="dup-steps">${DUP_STEPS.map((st) => `<div class="dstep ${st.n <= n ? 'got' : ''} ${st.big ? 'big' : ''}"><span class="dn">${dupLabel(st.n)}</span><div><b>${esc(st.name)}</b><small>${esc(st.text)}</small></div></div>`).join('')}</div>
+      ${next ? `<div class="dup-act"><span class="costs">${costHTML(next)}<span class="cost ${hasMat ? '' : 'short'}">${ico(memo > 0 ? 'memo' : 'wish')}×1</span></span>
+        <button class="btn primary shine" id="dupBtn" ${hasMat && s.coins >= next.coin ? '' : 'disabled'}>${n + 1 >= DUP_MAX ? '完凸する' : `${n + 1}凸する`}</button></div>
+        <p class="muted small">専用の想い結晶があればそれを、無ければ虹の想い結晶を使います。</p>` : ''}
+    </div>`;
 }
 function nodeIcon(n) {
   const k = { H: 'H', atk: 'A', def: 'B', S: 'S' }[n.kind];
@@ -543,7 +577,7 @@ function summonAnim(res, done) {
       const inner = r.type === 'char'
         ? `<div class="pull-char t${tierOf(r.id)}">${portraitHTML(CHARS[r.id], 'mid')}<div class="pc-n">${esc(CHARS[r.id].name)}</div>${tierStars(r.id)}</div>`
         : cardTile(r.cid);
-      const tag = r.isNew ? '<b class="new">NEW!</b>' : r.lb ? '<b class="lbup">限界突破</b>' : r.dup ? '素材に変換' : r.converted ? '🎫+20' : '';
+      const tag = r.isNew ? '<b class="new">NEW!</b>' : r.lb ? '<b class="lbup">限界突破</b>' : r.dup ? `<span class="dupget" title="想い結晶+1・${SV.MAT_NAMES.m}×${r.mats.m}・${SV.MAT_NAMES.l}×${r.mats.l}${r.mats.crystal ? `・${SV.MAT_NAMES.crystal}×${r.mats.crystal}` : ''}">${ico('memo')}+1 ${ico('m')}${r.mats.m} ${ico('l')}${r.mats.l}${r.mats.crystal ? ` ${ico('crystal')}${r.mats.crystal}` : ''}</span>` : r.converted ? '🎫+20' : '';
       return `<div class="pull r-${rar}" style="--rc:${RARITY_COLOR[rar]};--d:${i * 0.14}s"><div class="flip"><div class="back">${kindIcon(r.type === 'char' ? 'branch' : 'ult')}</div><div class="front">${inner}<div class="tag">${tag}</div></div></div></div>`;
     }).join('')}</div><button class="btn primary" id="smOk">OK</button>`;
     res.forEach((r, i) => timers.push(setTimeout(() => SFX.play(['SSR', 'UR'].includes(resRarity(r)) ? 'rare' : 'reveal', 0), 300 + i * 140)));
@@ -618,6 +652,8 @@ function settings() {
       <p>「世界線分岐カード」をキャラに装備すると、戦闘中にそのキャラの亜種キャラへ一時的に変身できます（例：はにょ→超氷獣はにょ）。どのキャラがどれに分岐できるかは、スプレッドシートの「世界線分岐」タブのとおりです。分岐中は分岐先のステータス・タイプ・固有技・特性になり、約20秒で解除、クールタイム後に再使用できます。<br><b>段階進化</b>：2段階目以降のカードは、まず1段階目に変身します。分岐中に時間経過・攻撃・被弾で「進化ゲージ」がたまり、満タンでもう一度Bキー（分岐ボタン）を押すと、タブの順に次の段階へ進化します。進化すると残り時間が延び、周囲にダメージ。深い段階まで進むほど解除後のクールタイムが長くなります。分岐後のキャラは単体では使えず、分岐カードでのみ登場します。</p>
       <h3>育成</h3>
       <p>戦闘でEXP・素材を集め、キャラの「軌跡ボード」のマスを順番に解放。ステータス強化・レベル上限解放・技/効果スロット・特性2・必殺強化、最後に夢特性と極オーラが解放されます。</p>
+      <h3>凸</h3>
+      <p>持っているキャラが被ると、そのキャラ専用の「想い結晶」が手に入ります。キャラ画面の「凸」で使うと最大5回まで強化（完凸）。<b>1凸「覚醒」</b>は戦闘開始時から必殺技ゲージ50%＋必殺技の威力アップ、<b>完凸「真覚醒」</b>は大幅な能力アップと、1戦闘に1度だけの復活。どのキャラにも使える「虹の想い結晶」は、交換所・ミッション・エリアの主のHARD初回クリアで入手できます。</p>
       <h3>ステータス</h3>
       <p>シートのH・A・B・C・D・S（種族値）からポケモン式で実数値を計算。A≧Cのキャラは近接、C＞Aは遠距離。タイプ相性はシートの相性表どおりです（無効は「ほぼ無効」に緩和）。</p>
     </section>
