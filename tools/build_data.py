@@ -39,7 +39,11 @@ MANUAL_BRANCH = {
 NOT_BRANCH = {
     'アクアマリンはかせ': 'マリン',
     'くっしょん': 'くっし',
+    'さくらえなが': 'さくら',
+    'ひよーん': 'よーん',
+    'ヒョティー': 'ティー',
 }
+# 自動判定では、族が両方入っていて違うキャラ同士は別キャラ扱い（分岐ではない）
 # 名前を含むかの判定に使う元キャラ名の最小文字数（短すぎる名前の誤判定防止）
 MIN_BASE_LEN = 3
 
@@ -151,6 +155,8 @@ def main():
             if no == nx and not (variant(cid, c['name']) and not variant(oid, o['name'])):
                 continue
             if NOT_BRANCH.get(c['name']) == o['name']:
+                continue
+            if c['tribe'] and o['tribe'] and c['tribe'] != o['tribe']:
                 continue
             cands.append(oid)
         if cands:

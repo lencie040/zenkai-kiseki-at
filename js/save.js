@@ -46,8 +46,15 @@ export function load() {
       if (CARDS['br:' + id]) addCard('br:' + id);
     }
   }
+  // 無くなったカードを削除。別キャラ扱いになった分岐カードは、そのキャラ本人に変換
+  for (const u of Object.keys(S.cards)) {
+    const cid = S.cards[u].cid;
+    if (CARDS[cid]) continue;
+    const id = cid.startsWith('br:') ? cid.slice(3) : null;
+    if (id && PLAYABLE.includes(id) && !S.chars[id]) addChar(id);
+    delete S.cards[u];
+  }
   for (const c of Object.values(S.chars)) for (const k in c.slots) if (c.slots[k] != null && !S.cards[c.slots[k]]) c.slots[k] = null;
-  for (const u of Object.keys(S.cards)) if (!CARDS[S.cards[u].cid]) delete S.cards[u];
   S.party = S.party.filter((id) => S.chars[id]);
   if (S.daily.date !== todayStr()) S.daily = { date: todayStr(), counters: {}, claimed: {} };
   count('login', 0); dailyCount('login', 1, true);
