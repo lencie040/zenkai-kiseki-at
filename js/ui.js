@@ -3,6 +3,7 @@ import {
   CHARS, PLAYABLE, FAMILY, CARDS, MOVES, CHAPTERS, STAGES, STAT_KEYS, STAT_NAMES, CARD_KIND_NAME, TYPES,
   boardFor, boardEffects, nodeLabel, calcStats, expToNext, buildSpec, canEquip, cardDesc, cardMaxLv, cardLvCost,
   stageWaves, stageRewards, innateMove, defaultUltMove, parseAbility,
+ branchPath,
 } from './game.js';
 import * as SV from './save.js';
 import { Battle } from './battle.js';
@@ -88,7 +89,7 @@ function closeModal() { document.querySelectorAll('.modal-bg').forEach((m) => m.
 export function cardTile(cid, inst, extra = '') {
   const c = CARDS[cid];
   let art;
-  if (c.kind === 'branch') art = `<div class="art-pt">${portraitHTML(CHARS[c.target], 'card-art')}<div class="art-branch">${kindIcon('branch')}</div></div>`;
+  if (c.kind === 'branch') { const st = CHARS[c.target].branchStage; art = `<div class="art-pt">${portraitHTML(CHARS[c.target], 'card-art')}${st > 1 ? `<div class="art-stage">第${st}段階</div>` : ''}<div class="art-branch">${kindIcon('branch')}</div></div>`; }
   else if (c.kind === 'ult' && c.owners?.length && CHARS[c.owners[0]]) art = `<div class="art-pt">${portraitHTML(CHARS[c.owners[0]], 'card-art')}<div class="art-burst"></div></div>`;
   else if (c.kind === 'effect') art = effectArt(c.eff);
   else { const mv = MOVES[c.move]; art = moveArt(mv?.cat || '特殊', mv?.type || '無'); }
@@ -208,7 +209,7 @@ function preBattle(st, hard) {
     <h3>出撃メンバー</h3>
     <div class="party-confirm">${s.party.map((id, i) => {
       const sp = buildSpec(s, id);
-      return `<div class="pc">${portraitHTML(CHARS[id], 'mini')}<div class="pc-i"><b>${esc(CHARS[id].name)}</b> <small>${i === 0 ? '操作' : 'AI'}</small><br>Lv${s.chars[id].lv} ・ HP${fmt(sp.base.maxHp)} ${typeChips(CHARS[id].types)}<br>${sp.branch ? `<span class="brtag">${kindIcon('branch')}分岐→${esc(sp.branch.form.ch.name)}</span>` : '<span class="muted small">分岐カード未装備</span>'}</div></div>`;
+      return `<div class="pc">${portraitHTML(CHARS[id], 'mini')}<div class="pc-i"><b>${esc(CHARS[id].name)}</b> <small>${i === 0 ? '操作' : 'AI'}</small><br>Lv${s.chars[id].lv} ・ HP${fmt(sp.base.maxHp)} ${typeChips(CHARS[id].types)}<br>${sp.branch ? `<span class="brtag">${kindIcon('branch')}分岐→${(sp.branch.path || [sp.branch]).map((p) => esc(p.form.ch.name)).join('→')}</span>` : '<span class="muted small">分岐カード未装備</span>'}</div></div>`;
     }).join('')}</div>
     <div class="rewards"><span class="muted small">報酬</span>${rewardHTML({ coin: rw.coin, s: rw.s, m: rw.m, l: rw.l, ink: rw.ink })}<span class="cost">${ico('exp')}${fmt(rw.exp)}</span></div>
     <div class="rewards"><span class="muted small">初回</span>${rewardHTML({ gems: rw.firstGems })}${hard && st.isVS ? `<span class="cost">${kindIcon('branch')}分岐カード確定</span>` : ''}</div>
@@ -398,8 +399,9 @@ function charDetail(id) {
       <h3>世界線分岐</h3>
       ${fam.length ? `<div class="fam">${fam.map((t) => {
         const has = Object.values(s.cards).some((x) => x.cid === 'br:' + t || x.cid === 'bx:' + t);
-        return `<div class="fm ${has ? 'has' : ''}">${portraitHTML(CHARS[t], 'mini')}<div><b>${esc(CHARS[t].name)}</b><br><small>${typeChips(CHARS[t].types)} ${has ? '<span class="ok">カード所持</span>' : '未所持'}</small></div></div>`;
-      }).join('')}</div><p class="muted small">対応する「世界線分岐カード」を装備すると、戦闘中にBキーで一時的に変身します。</p>` : '<p class="muted">このキャラには分岐先がありません。</p>'}
+        const via = branchPath(t).slice(0, -1).map((x) => CHARS[x].name);
+        return `<div class="fm ${has ? 'has' : ''}">${portraitHTML(CHARS[t], 'mini')}<div><b>${esc(CHARS[t].name)}</b> <span class="stg">第${CHARS[t].branchStage || 1}段階</span><br><small>${typeChips(CHARS[t].types)} ${has ? '<span class="ok">カード所持</span>' : '未所持'}</small>${via.length ? `<br><small class="muted">経由：${via.map(esc).join(' → ')}</small>` : ''}</div></div>`;
+      }).join('')}</div><p class="muted small">対応する「世界線分岐カード」を装備すると、戦闘中にBキーで一時的に変身します。2段階目以降のカードは、1段階目から変身し、進化ゲージがたまるたびにBキーで次の段階へ進みます。</p>` : '<p class="muted">このキャラには分岐先がありません。</p>'}
       <h3>プロフィール</h3>
       <div class="profile glass small"><span>読み<b>${esc(c.kana || '-')}</b></span><span>誕生日<b>${esc(c.birthday || '?')}</b></span><span>族<b>${esc(c.tribe || '-')}</b></span><span>勢力<b>${esc(c.faction || '-')}</b></span><span>世界線<b>${esc(c.world || '-')}</b></span><span>漢字<b>${esc(c.kanji || '-')}</b></span></div>`;
   } else if (detailTab === 'equip') {
@@ -410,7 +412,7 @@ function charDetail(id) {
       return `<div class="slot k-${kind} ${open ? 'clickable' : 'locked'}" data-slot="${k}" data-kind="${kind}"><div class="slot-n">${kindIcon(kind)}${n}${key ? `<kbd>${key}</kbd>` : ''}</div>
         ${!open ? '<div class="slot-empty">🔒<br><small>ボードで解放</small></div>' : inst ? cardTile(inst.cid, inst) : '<div class="slot-empty">＋<br><small>装備する</small></div>'}</div>`;
     }).join('')}</div>
-    ${spec.branch ? `<div class="ab branch-info">${portraitHTML(spec.branch.form.ch, 'mini')}<div><b>世界線分岐：${esc(spec.branch.form.ch.name)}</b> ${typeChips(spec.branch.form.types)}<div class="small">持続${spec.branch.duration.toFixed(1)}秒 ・ CT${spec.branch.cooldown.toFixed(0)}秒 ・ 分岐後HP${fmt(spec.branch.form.maxHp)} ・ 固有技「${esc(spec.branch.form.innate.name)}」${spec.branch.ex ? ' ・ <b class="ex">EX</b>' : ''}</div></div></div>` : ''}`;
+    ${spec.branch ? `<div class="ab branch-info">${portraitHTML(spec.branch.form.ch, 'mini')}<div><b>世界線分岐：${esc(spec.branch.form.ch.name)}</b> ${typeChips(spec.branch.form.types)}${spec.branch.path?.length > 1 ? `<div class="small">段階進化：${[c.name, ...spec.branch.path.map((p) => p.form.ch.name)].map(esc).join(' → ')}</div>` : ''}<div class="small">持続${spec.branch.duration.toFixed(1)}秒 ・ CT${spec.branch.cooldown.toFixed(0)}秒 ・ 分岐後HP${fmt(spec.branch.form.maxHp)} ・ 固有技「${esc(spec.branch.form.innate.name)}」${spec.branch.ex ? ' ・ <b class="ex">EX</b>' : ''}</div></div></div>` : ''}`;
   } else if (detailTab === 'board') {
     const nodes = boardFor(c);
     const next = nodes[cs.board];
@@ -614,7 +616,7 @@ function settings() {
       <li><b>スマホ</b>：左下をドラッグで移動、右側のボタンで攻撃・技</li>
       <li>敵の赤い範囲が出たら回避！ギリギリで避けると<b>ジャスト回避</b>（スロー＋必殺ゲージ増加）</li></ul>
       <h3>世界線分岐</h3>
-      <p>「世界線分岐カード」をキャラに装備すると、戦闘中にそのキャラの亜種キャラへ一時的に変身できます（例：はにょ→超氷獣はにょ）。どのキャラがどれに分岐できるかは、スプレッドシートの「世界線分岐」タブのとおりです。分岐中は分岐先のステータス・タイプ・固有技・特性になり、約20秒で解除、クールタイム後に再使用できます。分岐後のキャラは単体では使えず、分岐カードでのみ登場します。</p>
+      <p>「世界線分岐カード」をキャラに装備すると、戦闘中にそのキャラの亜種キャラへ一時的に変身できます（例：はにょ→超氷獣はにょ）。どのキャラがどれに分岐できるかは、スプレッドシートの「世界線分岐」タブのとおりです。分岐中は分岐先のステータス・タイプ・固有技・特性になり、約20秒で解除、クールタイム後に再使用できます。<br><b>段階進化</b>：2段階目以降のカードは、まず1段階目に変身します。分岐中に時間経過・攻撃・被弾で「進化ゲージ」がたまり、満タンでもう一度Bキー（分岐ボタン）を押すと、タブの順に次の段階へ進化します。進化すると残り時間が延び、周囲にダメージ。深い段階まで進むほど解除後のクールタイムが長くなります。分岐後のキャラは単体では使えず、分岐カードでのみ登場します。</p>
       <h3>育成</h3>
       <p>戦闘でEXP・素材を集め、キャラの「軌跡ボード」のマスを順番に解放。ステータス強化・レベル上限解放・技/効果スロット・特性2・必殺強化、最後に夢特性と極オーラが解放されます。</p>
       <h3>ステータス</h3>

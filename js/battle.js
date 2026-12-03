@@ -134,7 +134,7 @@ class Unit {
     this.radius = this.role === 'boss' ? 1.4 : this.role === 'elite' ? 0.95 : 0.75;
     this.cds = { atk: 0, s0: 2, s1: 3, s2: 4, dodge: 0, ai: 0, ult: 10 };
     this.combo = 0; this.comboT = 0; this.gauge = 0;
-    this.branchCd = BAL.BRANCH_FIRST_READY; this.branchCdMax = BAL.BRANCH_FIRST_READY; this.branchT = 0;
+    this.branchCd = BAL.BRANCH_FIRST_READY; this.branchCdMax = BAL.BRANCH_FIRST_READY; this.branchT = 0; this.brStep = -1; this.evo = 0;
     this.inv = 0; this.dashT = 0; this.dashV = new THREE.Vector3(); this.dashHit = null; this.dashAct = null;
     this.stun = 0; this.statuses = {}; this.dotT = 0; this.buffs = []; this.hitsTaken = 0;
     this.alive = true; this.summoned = false; this.flash = 0; this.windup = null; this.moving = false;
@@ -147,7 +147,7 @@ class Unit {
   }
   passives() {
     const p = this.spec.passives || [];
-    return this.formKey === 'branch' ? [...p, ...(this.spec.branch.passives || [])] : p;
+    return this.formKey === 'branch' ? [...p, ...(this.brStage()?.passives || [])] : p;
   }
   build() {
     const b = this.b;
@@ -262,16 +262,27 @@ class Unit {
   get isLeader() { return this.b.leader === this; }
   // 世界線分岐
   canBranch() { return this.alive && this.spec.branch && this.branchT <= 0 && this.branchCd <= 0 && this.stun <= 0; }
-  doBranch() {
-    if (!this.canBranch()) return false;
-    const br = this.spec.branch;
+  // 段階進化：分岐中に進化ゲージがたまると、道筋の次の段階へ進める
+  brPath() { return this.spec.branch?.path || (this.spec.branch ? [{ form: this.spec.branch.form, passives: this.spec.branch.passives, stage: 1 }] : []); }
+  brStage() { return this.brPath()[this.brStep]; }
+  hasNextStage() { return this.formKey === 'branch' && this.brStep < this.brPath().length - 1; }
+  canEvolve() { return this.alive && this.hasNextStage() && this.evo >= 100 && this.stun <= 0; }
+  addEvo(v) { if (this.hasNextStage()) this.evo = Math.min(100, (this.evo || 0) + v); }
+  setBranchForm(st) {
     const ratio = this.hp / this.maxHp;
-    this.formKey = 'branch'; this.form = br.form;
+    this.formKey = 'branch'; this.form = st.form;
     this.maxHp = this.form.maxHp; this.hp = Math.max(1, Math.round(this.maxHp * ratio));
-    this.branchT = br.duration;
     this.applyTexture();
     this.squash = 0.5;
     this.setAura(typeColor(this.form.types[0]), 0.75);
+  }
+  doBranch() {
+    if (!this.canBranch()) return false;
+    const br = this.spec.branch;
+    this.prevName = this.form.ch.name;
+    this.brStep = 0; this.evo = 0;
+    this.setBranchForm(this.brStage());
+    this.branchT = this.branchTMax = br.duration;
     this.b.onBranch(this, true);
     if (br.ex) {
       this.b.areaDamage(this, this.pos, 7, { name: 'EXアクション', power: 150, cat: this.form.style === 'melee' ? '物理' : '特殊', type: this.form.types[0] });
@@ -280,11 +291,25 @@ class Unit {
     }
     return true;
   }
+  evolveBranch() {
+    if (!this.canEvolve()) return false;
+    this.prevName = this.form.ch.name;
+    this.brStep++; this.evo = 0;
+    this.setBranchForm(this.brStage());
+    // 進化すると残り時間が延びる（最大で分岐の持続時間まで回復）
+    this.branchT = Math.min(this.branchTMax, this.branchT + BAL.BRANCH_EVO_TIME);
+    this.inv = Math.max(this.inv, 1);
+    this.b.onBranch(this, true, true);
+    this.b.areaDamage(this, this.pos, 5 + this.brStep, { name: '段階進化', power: 60 + 30 * this.brStep, cat: this.form.style === 'melee' ? '物理' : '特殊', type: this.form.types[0] });
+    return true;
+  }
   endBranch() {
     const ratio = this.hp / this.maxHp;
     this.formKey = 'base'; this.form = this.spec.base;
     this.maxHp = this.form.maxHp; this.hp = Math.max(1, Math.round(this.maxHp * ratio));
-    this.branchCd = this.branchCdMax = this.spec.branch.cooldown;
+    // 深い段階まで進むほど、解除後のクールタイムが長い
+    this.branchCd = this.branchCdMax = this.spec.branch.cooldown + BAL.BRANCH_EVO_CD * Math.max(0, this.brStep);
+    this.brStep = -1; this.evo = 0;
     this.applyTexture();
     if (this.spec.dream) this.setAura('#ffd34f', 0.5); else this.setAura('#ffffff', 0);
     this.squash = 0.4;
@@ -469,7 +494,7 @@ export class Battle {
     });
     this.$('.bt-ult').querySelector('.nm').textContent = u.ultAct().name;
     this.$('.bt-branch').classList.toggle('empty', !u.spec.branch);
-    this.$('.bt-branch .nm').textContent = u.spec.branch ? (u.formKey === 'branch' ? '分岐中' : '世界線分岐') : '分岐なし';
+    this.$('.bt-branch .nm').textContent = !u.spec.branch ? '分岐なし' : u.formKey !== 'branch' ? '世界線分岐' : u.hasNextStage() ? '段階進化' : '最終段階';
   }
   setLeader(u) {
     if (this.leader === u) return;
@@ -551,6 +576,11 @@ export class Battle {
     if (a === 'dodge') return this.dodge(u, this.inputDir());
     if (a === 'branch') {
       if (!u.spec.branch) { this.float(u.pos, '分岐カード未装備', '#aaa', 1); return; }
+      if (u.formKey === 'branch') {
+        if (u.evolveBranch()) this.updateSkillLabels();
+        else this.float(u.pos, u.hasNextStage() ? `進化ゲージ ${Math.floor(u.evo)}%` : '最終段階', '#ffb0f0', 0.9);
+        return;
+      }
       if (u.doBranch()) this.updateSkillLabels();
       return;
     }
@@ -617,7 +647,10 @@ export class Battle {
     }
     if (u.stun > 0) u.stun -= dt;
     // 世界線分岐タイマー
-    if (u.branchT > 0) { u.branchT -= dt; if (u.branchT <= 0) { u.endBranch(); if (u.isLeader) this.updateSkillLabels(); } }
+    if (u.branchT > 0) {
+      u.addEvo(dt * 100 / 9);
+      u.branchT -= dt; if (u.branchT <= 0) { u.endBranch(); if (u.isLeader) this.updateSkillLabels(); }
+    }
     else if (u.branchCd > 0) u.branchCd -= dt;
     // 召喚特性
     if (!u.summonedOnce && u.team === 'ally' && u.hp / u.maxHp <= 0.5 && u.passives().some((p) => p.k === 'summon')) { u.summonedOnce = true; this.summon(u); }
@@ -699,6 +732,7 @@ export class Battle {
     if (u.cds.ai <= 0) {
       u.cds.ai = 0.6 + Math.random() * 0.8;
       if (u.canBranch() && (boss || u.hp / u.maxHp < 0.6)) { u.doBranch(); return; }
+      if (u.canEvolve()) { u.evolveBranch(); return; }
       if (u.gauge >= 100 && (boss || foes.length >= 2)) { this.useUlt(u); return; }
       const sk = u.skills();
       for (let i = 0; i < 3; i++) {
@@ -1071,6 +1105,7 @@ export class Battle {
     const gb = 1 + (src.spec.extra?.gauge || 0);
     if (!act.ult) src.gauge = Math.min(100, src.gauge + (act.normal ? 2.2 : 4) * gb);
     tgt.gauge = Math.min(100, tgt.gauge + 2.5);
+    src.addEvo?.(act.normal ? 2 : 5); tgt.addEvo?.(2);
     // 状態異常
     if (act.status && Math.random() < act.status.chance * (act.ult ? 1 : 0.6)) tgt.setStatus(act.status.s);
     for (const p of src.passives()) if (p.k === 'onHit' && Math.random() < p.chance) tgt.setStatus(p.s);
@@ -1169,18 +1204,21 @@ export class Battle {
     SFX.play(win ? 'win' : 'lose');
     setTimeout(() => this.onEnd({ win, stars, time: this.time, kills: this.kills, branch: this.branchUses, ult: this.ultUses, combo: this.maxCombo || 0 }), 2200);
   }
-  onBranch(u, on) {
+  onBranch(u, on, evolved) {
     const col = typeColor(u.form.types[0]);
     if (on) {
-      if (u.team === 'ally') this.branchUses++;
+      if (u.team === 'ally' && !evolved) this.branchUses++;
+      if (u.team === 'ally' && evolved) this.evoUses = (this.evoUses || 0) + 1;
       this.fxPillar(u.pos, col, 2, 20, 1.2);
       this.fxBurst(u.pos, col, 70, 6, 1.2);
       this.fxRing(u.pos, '#ffffff', 0.5, 8, 0.7);
       this.shake(0.5, 0.4);
       this.fxCircle(u, col);
       SFX.play('branch', 0.3);
-      if (u.isLeader) { this.cutin(u, u.form.ch.name, '世界線分岐', col, true); this.freezeT = 1.2; }
-      else this.float(u.pos, `世界線分岐：${u.form.ch.name}`, col, 1.6, false, true);
+      const total = u.brPath().length;
+      const label = evolved ? `段階進化 ${u.brStep + 1}/${total}` : total > 1 ? `世界線分岐 1/${total}` : '世界線分岐';
+      if (u.isLeader) { this.cutin(u, u.form.ch.name, label, col, true); this.freezeT = evolved ? 0.9 : 1.2; }
+      else this.float(u.pos, `${evolved ? '段階進化' : '世界線分岐'}：${u.form.ch.name}`, col, 1.6, false, true);
     } else {
       this.fxBurst(u.pos, '#ffffff', 30, 3, 0.6);
       this.float(u.pos, '分岐解除', '#cccccc', 1);
@@ -1316,7 +1354,7 @@ export class Battle {
     c.innerHTML = `<div class="ci-band" style="--tc:${color};--cc:${c1}">
         <div class="ci-pt">${portraitHTML(u.form.ch, 'ci-portrait')}</div>
         <div class="ci-txt"><div class="ci-label">${esc(label)}</div><div class="ci-name">${esc(name)}</div>
-        ${isBranch ? `<div class="ci-sub">${esc(this.spec0name(u))} → ${esc(u.form.ch.name)}</div>` : ''}</div></div>`;
+        ${isBranch ? `<div class="ci-sub">${esc(u.prevName || this.spec0name(u))} → ${esc(u.form.ch.name)}</div>` : ''}</div></div>`;
     c.className = 'b-cutin show' + (isBranch ? ' branch' : '');
     this.flash(isBranch ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.35)');
     clearTimeout(this.cutTO);
@@ -1400,7 +1438,8 @@ export class Battle {
       el.classList.toggle('dead', !u.alive);
       el.classList.toggle('full', u.gauge >= 100);
       const br = el.querySelector('.pm-br');
-      br.textContent = !u.spec.branch ? '' : u.branchT > 0 ? `分岐中 ${Math.ceil(u.branchT)}s` : u.branchCd > 0 ? `分岐CT ${Math.ceil(u.branchCd)}s` : '分岐OK';
+      const n = u.brPath().length;
+      br.textContent = !u.spec.branch ? '' : u.branchT > 0 ? `${n > 1 ? `第${u.brStep + 1}段階` : '分岐中'} ${Math.ceil(u.branchT)}s${u.hasNextStage() ? (u.evo >= 100 ? ' 進化OK' : ` 進化${Math.floor(u.evo)}%`) : n > 1 ? ' 最終' : ''}` : u.branchCd > 0 ? `分岐CT ${Math.ceil(u.branchCd)}s` : '分岐OK';
       br.className = 'pm-br' + (u.branchT > 0 ? ' on' : u.branchCd <= 0 && u.spec.branch ? ' ready' : '');
     });
     const u = this.leader;
@@ -1426,13 +1465,23 @@ export class Battle {
     const bb = this.$('.bt-branch');
     if (u.spec.branch) {
       const br = u.spec.branch;
-      if (u.branchT > 0) { bb.style.setProperty('--p', 1 - u.branchT / br.duration); bb.querySelector('.cd').textContent = Math.ceil(u.branchT) + 's'; bb.classList.add('active'); bb.classList.remove('ready'); }
-      else {
+      const want = u.formKey !== 'branch' ? '世界線分岐' : u.hasNextStage() ? '段階進化' : '最終段階';
+      if (bb.querySelector('.nm').textContent !== want) this.updateSkillLabels();
+      if (u.branchT > 0 && u.hasNextStage()) {
+        // 段階進化：ゲージがたまるとボタンが光る
+        const full = u.evo >= 100;
+        bb.style.setProperty('--p', 1 - u.evo / 100);
+        bb.querySelector('.cd').textContent = full ? Math.ceil(u.branchT) + 's' : Math.floor(u.evo) + '%';
+        bb.classList.toggle('active', !full); bb.classList.toggle('ready', full);
+        if (full && !bb.dataset.evo) { bb.dataset.evo = '1'; bb.classList.remove('flashready'); void bb.offsetWidth; bb.classList.add('flashready'); }
+        if (!full) delete bb.dataset.evo;
+      } else if (u.branchT > 0) {
+        bb.style.setProperty('--p', 1 - u.branchT / (u.branchTMax || br.duration)); bb.querySelector('.cd').textContent = Math.ceil(u.branchT) + 's'; bb.classList.add('active'); bb.classList.remove('ready');
+      } else {
         bb.classList.remove('active');
         bb.style.setProperty('--p', Math.max(0, u.branchCd) / Math.max(1, u.branchCdMax));
         bb.querySelector('.cd').textContent = u.branchCd > 0 ? Math.ceil(u.branchCd) : '';
         bb.classList.toggle('ready', u.branchCd <= 0);
-        if (bb.querySelector('.nm').textContent === '分岐中') this.updateSkillLabels();
       }
     }
   }

@@ -9,7 +9,7 @@ export const TABS = { // 名前: gid
   branch: '783740137', // 世界線分岐（元キャラ → 1段階目, 2段階目…の亜種キャラ。列を増やせば何段階でも可）
 };
 // 「アクション用ステータス」タブ(gid=1116326289)は別ゲーム用なので使わない
-export const FORMAT = 2; // 出力形式を変えたら上げる（古いキャッシュを捨てるため）
+export const FORMAT = 3; // 出力形式を変えたら上げる（古いキャッシュを捨てるため）
 
 export const csvUrl = (gid) => `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${gid}`;
 
@@ -146,7 +146,7 @@ export function buildData(csv, images = {}) {
     const rt = root(cid);
     if (rt === cid) continue;
     (family[rt] ||= []).push(cid);
-    chars[cid].branchOf = rt; chars[cid].branchStage = stage[cid];
+    chars[cid].branchOf = rt; chars[cid].branchStage = stage[cid]; chars[cid].branchParent = parent[cid];
   }
   for (const rt in family) family[rt].sort((a, b) => (stage[a] - stage[b]) || (chars[a].rank - chars[b].rank) || ((chars[a].no ?? 99999) - (chars[b].no ?? 99999)));
   const playable = Object.keys(chars).filter((cid) => !parent[cid] && !noStats.has(cid))

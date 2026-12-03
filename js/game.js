@@ -17,7 +17,7 @@ export const BAL = {
   HP_PLAYER: 6, HP_MOB: 4.5, HP_ELITE: 9, HP_BOSS: 26,
   DMG_PLAYER: 1.0, DMG_ENEMY: 0.9,
   IMMUNE_FLOOR: 0.25,          // 相性「無効」でも最低これだけは通る（詰み防止）
-  BRANCH_DURATION: 20, BRANCH_COOLDOWN: 45, BRANCH_FIRST_READY: 6,
+  BRANCH_DURATION: 20, BRANCH_EVO_TIME: 8, BRANCH_EVO_CD: 6, BRANCH_COOLDOWN: 45, BRANCH_FIRST_READY: 6,
   LV_CAP_BASE: 20, LV_MAX: 100,
 };
 
@@ -325,11 +325,20 @@ export function cardDesc(card, inst) {
   if (card.kind === 'branch') {
     const ch = CHARS[card.target];
     const fams = Object.entries(FAMILY).filter(([, t]) => t.includes(card.target)).map(([p]) => CHARS[p].name);
-    let s = `戦闘中に「${ch.name}」へ世界線分岐できる（${branchDuration(inst, 0).toFixed(0)}秒／CT${branchCooldown(inst).toFixed(0)}秒）。対応：${fams.join('・')}`;
+    const path = branchPath(card.target);
+    let s = path.length > 1
+      ? `戦闘中に世界線分岐し、進化ゲージがたまるごとに段階進化：${path.map((x) => CHARS[x].name).join(' → ')}（${branchDuration(inst, 0).toFixed(0)}秒／CT${branchCooldown(inst).toFixed(0)}秒〜）。対応：${fams.join('・')}`
+      : `戦闘中に「${ch.name}」へ世界線分岐できる（${branchDuration(inst, 0).toFixed(0)}秒／CT${branchCooldown(inst).toFixed(0)}秒）。対応：${fams.join('・')}`;
     if (card.ex) s += '／EXアクション：分岐時に周囲へ大ダメージ＋HP20%回復＋2秒無敵／EXスキル：常時、分岐先の最も高い能力値 +10%';
     return s;
   }
   return '';
+}
+// 分岐カードの行き先までの道筋（1段階目 → … → 行き先）。戦闘中に段階進化でたどる
+export function branchPath(target) {
+  const path = [], seen = new Set();
+  for (let x = target; x && CHARS[x]?.branchOf && !seen.has(x); x = CHARS[x].branchParent) { seen.add(x); path.unshift(x); }
+  return path.length ? path : [target];
 }
 export const branchDuration = (inst, extra) => BAL.BRANCH_DURATION + (inst ? (inst.lv - 1) * 0.3 + inst.lb * 1.5 : 0) + (extra || 0);
 export const branchCooldown = (inst) => Math.max(30, BAL.BRANCH_COOLDOWN - (inst ? (inst.lv - 1) * 0.4 + inst.lb * 2 : 0));
@@ -383,11 +392,13 @@ export function buildSpec(state, charId) {
       bb[top] += 0.1; bonus[top] += 0.1;
       branch = { ex: true, exTop: top };
     }
+    // 段階進化の道筋：1段階目から順に変身していき、最後がカードの行き先
+    const path = branchPath(br.card.target).map((id) => ({ id, stage: CHARS[id].branchStage || 1, form: buildForm(CHARS[id], cs.lv, bb, BAL.HP_PLAYER), passives: parseAbility(CHARS[id].abilities[0]) }));
+    const last = path[path.length - 1];
     branch = {
       ...(branch || {}), ex: !!br.card.ex, cardName: br.card.name,
-      form: buildForm(tch, cs.lv, bb, BAL.HP_PLAYER),
+      path, form: last.form, passives: last.passives,
       duration: branchDuration(br.inst, extra.branchTime), cooldown: branchCooldown(br.inst),
-      passives: parseAbility(tch.abilities[0]),
     };
   }
   const skillOf = (slot) => {

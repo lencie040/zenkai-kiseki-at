@@ -478,3 +478,6 @@ textarea { width: 100%; font-family: monospace; }
 .title-main::before { content: ""; position: absolute; inset: -30% -20%; z-index: -1; background: radial-gradient(closest-side, rgba(5, 6, 20, .82), rgba(5, 6, 20, .5) 60%, transparent); }
 .portrait.kanji { container-type: inline-size; }
 @supports (font-size: 1cqw) { .portrait.kanji span { font-size: 60cqw; } }
+.art-stage { position: absolute; top: 4px; left: 4px; z-index: 2; font-size: .6rem; font-weight: 900; padding: 1px 6px; border-radius: 6px; background: linear-gradient(135deg, #ff7ad9, #7a8cff); color: #fff; box-shadow: 0 0 8px #ff7ad9aa; }
+.card .art-stage { top: 26px; }
+.stg { font-size: .66rem; font-weight: 900; padding: 0 6px; border-radius: 6px; background: linear-gradient(135deg, #ff7ad9, #7a8cff); color: #fff; }
