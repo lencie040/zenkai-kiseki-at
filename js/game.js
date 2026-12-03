@@ -438,57 +438,73 @@ export function buildEnemySpec(charId, L, role) {
 }
 
 // ===== ステージ =====
-function parseRange(s) {
-  const out = [];
-  for (const part of String(s || '').split(/[、,]/)) {
-    const m = part.match(/(\d+)\s*〜\s*(\d+|\?+|？+)/);
-    if (m) out.push([Number(m[1]), /\d/.test(m[2]) ? Number(m[2]) : Number(m[1]) + 999]);
-    else if (/^\s*\d+\s*$/.test(part)) out.push([Number(part), Number(part)]);
-  }
-  return out.length ? out : [[1, 30]];
-}
-const numbered = Object.values(CHARS).filter((c) => c.no != null && !c.noStats && !/\[/.test(c.id) && !c.id.startsWith('EV'));
+// ストーリーとは別の、このゲーム独自のワールドマップ。
+// 属性ごとのエリアを順に進み、各エリアの最後に「主」が待つ。出てくるキャラはエリアの属性から選ぶ。
+export const AREAS = [
+  { key: 'A1', name: '風の草原', types: ['無', '草', '虫', '飛'], theme: ['#2f8a4e', '#0b2414'],
+    stages: ['風わたる丘', '木漏れ日の小道', '綿毛の谷', '旅人の野営地', '大樹の根元', '草原の主'] },
+  { key: 'A2', name: '碧の大海', types: ['水'], theme: ['#24688f', '#08182a'],
+    stages: ['波打ち際', '珊瑚の浅瀬', '渦潮の海峡', '沈没船の墓場', '深海の灯', '大海の主'] },
+  { key: 'A3', name: '雷火の山脈', types: ['炎', '電', '地', '岩', '闘', '竜'], theme: ['#9a4a22', '#26100a'],
+    stages: ['赤土の登山道', '落雷の岩棚', '溶岩の川', '竜骨の峠', '噴火口の縁', '山脈の主'] },
+  { key: 'A4', name: '白銀の氷原', types: ['氷', '鋼'], theme: ['#5a94b4', '#0c1a26'],
+    stages: ['霜の降る林', '凍てつく湖', '鋼の廃工場', '吹雪の回廊', '氷晶の洞', '氷原の主'] },
+  { key: 'A5', name: '妖精の森', types: ['妖', '花', '食'], theme: ['#94407e', '#22091c'],
+    stages: ['迷いの小径', '花畑の茶会', 'きのこの里', '鏡の泉', '妖精王の庭', '森の主'] },
+  { key: 'A6', name: '星読みの塔', types: ['超', '賢', '古', '光', '虹', '月'], theme: ['#5c48b0', '#0e0a26'],
+    stages: ['塔の入口', '書架の迷宮', '古代の歯車', '光の回廊', '月見の頂', '塔の主'] },
+  { key: 'A7', name: '虚ろの深淵', types: ['闇', '霊', '悪', '虚', '反', '毒', '埃'], theme: ['#4a2e6a', '#0a0612'],
+    stages: ['黄昏の境界', '亡霊の街', '毒沼の底', '反転世界', '虚無の門', '深淵の主'] },
+];
+const power = (c) => c.rank * 100 + (c.H + c.A + c.B + c.C + c.D + c.S) / 10;
 
 export const STAGES = [];
 (() => {
+  const all = PLAYABLE.map((id) => CHARS[id]).filter((c) => !c.id.startsWith('EV') && !/\[/.test(c.id));
+  // 1キャラ1エリア：1つ目のタイプで決め、どこにも当てはまらなければ2つ目以降、それでもなければ草原
+  const areaOf = (c) => { for (const t of c.types) { const i = AREAS.findIndex((a) => a.types.includes(t)); if (i >= 0) return i; } return 0; };
+  const pools = AREAS.map(() => []);
+  for (const c of all) pools[areaOf(c)].push(c);
+  for (const p of pools) p.sort((a, b) => power(a) - power(b) || (a.id < b.id ? -1 : 1));
+  const total = AREAS.reduce((n, a) => n + a.stages.length, 0);
+  const used = new Set();
   let idx = 0;
-  DATA.story.forEach((row) => {
-    const ranges = parseRange(row.range);
-    let pool = numbered.filter((c) => ranges.some(([a, b]) => c.no >= a && c.no <= b));
-    if (pool.length < 4) pool = numbered.filter((c) => c.no <= 60);
-    const r = mulberry32(hashStr(row.chapterName + row.section));
-    let boss = null;
-    const vs = (row.sectionName || '').match(/VS(.+)/);
-    if (vs) boss = Object.values(CHARS).find((c) => c.name === vs[1].trim());
-    if (!boss) {
-      const sorted = [...pool].sort((a, b) => b.rank - a.rank || (b.H + b.A + b.B + b.C + b.D + b.S) - (a.H + a.A + a.B + a.C + a.D + a.S));
-      boss = sorted[Math.floor(r() * Math.min(6, sorted.length))];
-    }
-    const mobs = pool.filter((c) => c.id !== boss.id && c.rank <= Math.max(4, boss.rank - 1));
-    const lv = Math.min(95, 2 + idx * 4);
-    STAGES.push({
-      id: `s${row.season}-${row.chapter}-${row.section}`, idx,
-      season: row.season, chapter: row.chapter, chapterName: row.chapterName,
-      name: row.sectionName || row.chapterName, section: row.section, hero: row.hero,
-      lv, boss: boss.id, mobs: (mobs.length ? mobs : pool).map((c) => c.id), isVS: !!vs,
+  AREAS.forEach((area, ai) => {
+    const pool = pools[ai].length >= 4 ? pools[ai] : [...pools[ai], ...pools[0]];
+    area.stages.forEach((name, j) => {
+      const last = j === area.stages.length - 1;
+      const t = idx / Math.max(1, total - 1);
+      // ボス：進むほど強いキャラ。エリアの主はひと回り強い。同じキャラは二度ボスにしない
+      const q = Math.min(1, 0.15 + t * 0.7 + (last ? 0.15 : 0));
+      const want = Math.round(q * (pool.length - 1));
+      const cand = pool.map((c, i) => [c, Math.abs(i - want)]).filter(([c]) => !used.has(c.id)).sort((a, b) => a[1] - b[1]);
+      const boss = (cand[0] || [pool[want]])[0];
+      used.add(boss.id);
+      let mobs = pool.filter((c) => c.id !== boss.id && c.rank <= Math.max(4, boss.rank - 1));
+      if (mobs.length < 3) mobs = pool.filter((c) => c.id !== boss.id).slice(0, Math.max(3, Math.ceil(pool.length / 2)));
+      STAGES.push({
+        id: `${area.key}-${j + 1}`, idx, area: ai, num: `${ai + 1}-${j + 1}`,
+        chapterKey: area.key, chapterName: area.name, theme: area.theme, name,
+        lv: Math.min(95, Math.round(2 + t * 93)), boss: boss.id, mobs: mobs.map((c) => c.id), isVS: last,
+      });
+      idx++;
     });
-    idx++;
   });
   // イベント：季節の軌跡（EVキャラが相手の高難易度）
   const ev = Object.values(CHARS).filter((c) => c.id.startsWith('EV'));
   ev.forEach((c, i) => {
     if (i % 3 !== 0) return;
     STAGES.push({
-      id: `ev-${c.id}`, idx: idx++, season: 'EV', chapter: 0, chapterName: 'イベント：季節の軌跡', name: `${c.name} 襲来`,
+      id: `ev-${c.id}`, idx: idx++, chapterKey: 'EV', chapterName: 'イベント：季節の軌跡', theme: ['#8f3f6a', '#240b1a'], name: `${c.name} 襲来`,
       lv: Math.min(100, 60 + i * 3), boss: c.id, mobs: ev.filter((e) => e.id !== c.id).map((e) => e.id), isVS: true, event: true,
     });
   });
 })();
 export const CHAPTERS = [];
 for (const s of STAGES) {
-  const key = `${s.season}-${s.chapter}`;
+  const key = s.chapterKey;
   let c = CHAPTERS.find((x) => x.key === key);
-  if (!c) CHAPTERS.push(c = { key, name: s.chapterName, season: s.season, stages: [] });
+  if (!c) CHAPTERS.push(c = { key, name: s.chapterName, no: s.event ? null : s.area + 1, event: !!s.event, color: s.theme[0], stages: [] });
   c.stages.push(s);
 }
 export function stageWaves(stage, hard) {

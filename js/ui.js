@@ -142,7 +142,7 @@ function home() {
         <div>${typeChips(lead.types)} ${rankBadge(lead.rank)}</div>
         <div class="hero-lv">Lv <b>${s.chars[lead.id].lv}</b></div>
         <div class="party-mini">${s.party.map((id, i) => `<div class="pmini ${i === 0 ? 'lead' : ''}">${portraitHTML(CHARS[id], 'mini')}</div>`).join('')}</div>
-        ${next ? `<div class="next-stage">NEXT ▶ ${esc(next.chapterName)}「${esc(next.name)}」</div>` : ''}
+        ${next ? `<div class="next-stage">NEXT ▶ ${esc(next.chapterName)} ${esc(next.num || '')}「${esc(next.name)}」</div>` : ''}
         <div class="row">
           <button class="btn big primary shine sortie" data-go="stages">${navIcon('sortie')}出撃</button>
           <button class="btn" data-go="party">${navIcon('party')}編成</button>
@@ -172,22 +172,21 @@ function stageUnlocked(st) {
   const prev = STAGES.find((x) => x.idx === st.idx - 1);
   return !!S().stages[prev.id]?.n;
 }
-const CH_COLOR = { '1-1': '#2a8cc8', '1-2': '#c8a827', '1-3': '#c88a4a', '2-1': '#7a5cff', 'EV-0': '#ff5a9a' };
 const starsOf = (n) => `<span class="stars">${[0, 1, 2].map((i) => `<i class="${n > i ? 'on' : ''}">★</i>`).join('')}</span>`;
 function stages() {
   const s = S();
-  page(pageTitle('stages', 'ステージ選択', 'ストーリーの章・節に沿って進もう') + CHAPTERS.map((ch) => {
-    const col = CH_COLOR[ch.key] || '#5a6aff';
+  page(pageTitle('stages', 'ステージ選択', '全界のエリアを巡り、各地の主を倒そう') + CHAPTERS.map((ch) => {
+    const col = ch.event ? '#ff5a9a' : ch.color;
     const done = ch.stages.filter((st) => s.stages[st.id]?.n).length;
     return `<section class="chapter" style="--cc:${col}">
-      <div class="ch-head"><div class="ch-season">${ch.season === 'EV' ? 'EVENT' : `SEASON ${ch.season}`}</div><h2>${esc(ch.name)}</h2><div class="ch-prog">${done}/${ch.stages.length}</div></div>
+      <div class="ch-head"><div class="ch-season">${ch.event ? 'EVENT' : `AREA ${ch.no}`}</div><h2>${esc(ch.name)}</h2><div class="ch-prog">${done}/${ch.stages.length}</div></div>
       <div class="stage-list">${ch.stages.map((st) => {
         const rec = s.stages[st.id] || {};
         const un = stageUnlocked(st);
         const boss = CHARS[st.boss];
         return `<div class="stage ${un ? '' : 'locked'} ${rec.n ? 'cleared' : ''}">
           <div class="st-boss">${portraitHTML(boss, 'mini')}${st.isVS ? '<span class="vs">VS</span>' : ''}</div>
-          <div class="st-info"><div class="st-name">${st.section != null && ch.season !== 'EV' ? `<small>${st.section}節</small> ` : ''}${esc(st.name)}</div>
+          <div class="st-info"><div class="st-name">${st.num ? `<small>${st.num}</small> ` : ''}${esc(st.name)}</div>
             <div class="st-sub">推奨Lv<b>${st.lv}</b> ・ BOSS ${esc(boss.name)} ${typeChips(boss.types)}</div>
             <div class="st-stars"><span>NORMAL ${starsOf(rec.n || 0)}</span><span class="hd">HARD ${starsOf(rec.h || 0)}</span></div></div>
           <div class="st-btns">${un ? `<button class="btn primary sm" data-stage="${st.id}">挑戦</button>

@@ -119,10 +119,6 @@ function getStarTex() {
     }
   });
 }
-const CHAPTER_THEME = {
-  '1-1': ['#24597a', '#0b1d2e'], '1-2': ['#8a7a2a', '#221d08'], '1-3': ['#8a6a44', '#24190c'],
-  '2-1': ['#4b3f8f', '#0e0b24'], 'EV-0': ['#8f3f6a', '#240b1a'],
-};
 
 // ---------- ユニット ----------
 class Unit {
@@ -364,7 +360,7 @@ export class Battle {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.el.appendChild(this.renderer.domElement);
     this.renderer.domElement.className = 'b-canvas';
-    const theme = CHAPTER_THEME[`${this.stage.season}-${this.stage.chapter}`] || ['#3a4a6a', '#0c1020'];
+    const theme = this.stage.theme || ['#3a4a6a', '#0c1020'];
     this.theme = theme;
     const accent = new THREE.Color(theme[0]).offsetHSL(0, 0.25, 0.3);
     this.scene = new THREE.Scene();

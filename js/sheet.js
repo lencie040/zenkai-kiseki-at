@@ -5,11 +5,11 @@ export const TABS = { // 名前: gid
   characters: '0',
   moves: '1597249880',
   typechart: '1535860723',
-  story: '1564436044',
   branch: '783740137', // 世界線分岐（元キャラ → 1段階目, 2段階目…の亜種キャラ。列を増やせば何段階でも可）
 };
 // 「アクション用ステータス」タブ(gid=1116326289)は別ゲーム用なので使わない
-export const FORMAT = 3; // 出力形式を変えたら上げる（古いキャッシュを捨てるため）
+// ステージはゲーム独自のもの（js/game.js の AREAS）なので、ストーリータブも読まない
+export const FORMAT = 4; // 出力形式を変えたら上げる（古いキャッシュを捨てるため）
 
 export const csvUrl = (gid) => `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${gid}`;
 
@@ -162,15 +162,7 @@ export function buildData(csv, images = {}) {
   const tc = parseCSV(csv.typechart);
   const types = tc[0].slice(1).map((x) => x.trim()).filter(Boolean);
   const chart = tc.slice(1, 1 + types.length).map((row) => types.map((_, i) => { const v = parseFloat(row[1 + i]); return Number.isFinite(v) ? v : 1; }));
-  // ストーリー
-  const story = []; const cur = {};
-  for (const r of records(csv.story)) {
-    if (r['シーズン']) cur.season = num(r['シーズン']);
-    if (r['章']) { cur.chapter = num(r['章']); cur.chapterName = r['章名']; cur.hero = r['主人公']; }
-    story.push({ season: cur.season ?? null, chapter: cur.chapter ?? null, section: num(r['節']), chapterName: cur.chapterName ?? null, sectionName: r['節名'], range: r['全界番号'], hero: r['主人公'] || cur.hero || null });
-  }
-
   // 最低限の確認（シートの編集途中などで壊れていたら使わない）
-  if (Object.keys(chars).length < 50 || playable.length < 10 || types.length < 5 || !story.length) throw new Error('シートの内容が足りません');
-  return { format: FORMAT, types, chart, chars, playable, family, moves, story, warnings };
+  if (Object.keys(chars).length < 50 || playable.length < 10 || types.length < 5) throw new Error('シートの内容が足りません');
+  return { format: FORMAT, types, chart, chars, playable, family, moves, warnings };
 }

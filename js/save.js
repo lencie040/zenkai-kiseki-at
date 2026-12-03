@@ -1,5 +1,5 @@
 // セーブデータ・ガチャ・ミッション・報酬
-import { CHARS, PLAYABLE, CARDS, FAMILY, boardFor, boardEffects, expToNext, cardMaxLv, cardLvCost, stageRewards, hardFirstClearBranch, BAL } from './game.js';
+import { CHARS, PLAYABLE, CARDS, FAMILY, boardFor, boardEffects, expToNext, cardMaxLv, cardLvCost, stageRewards, hardFirstClearBranch, BAL, STAGES } from './game.js';
 import { pick, todayStr, RARITIES } from './util.js';
 
 const KEY = 'zenkai_kiseki_at_save_v1';
@@ -86,11 +86,21 @@ export function load() {
   const f = { gems: 0, coins: 0, gpt: 0, mats: {}, chars: {}, cards: {}, nextUid: 1, party: [...STARTERS], stages: {}, counters: {}, claimed: {}, daily: { date: todayStr(), counters: {}, claimed: {} }, settings: { sfx: true, hints: true } };
   for (const k in f) if (S[k] == null) S[k] = f[k];
   for (const k of Object.keys(MAT_NAMES)) S.mats[k] ??= 0;
+  migrateStages();
   syncWithSheet();
   if (S.daily.date !== todayStr()) S.daily = { date: todayStr(), counters: {}, claimed: {} };
   count('login', 0); dailyCount('login', 1, true);
   save();
   return S;
+}
+// 旧ステージ（ストーリーの章・節）の進行を、新しいエリアのステージへ同じ数だけ引き継ぐ
+function migrateStages() {
+  const old = Object.keys(S.stages).filter((id) => /^s[^-]*-\d+-\d+$/.test(id));
+  if (!old.length) return;
+  const recs = old.map((id) => S.stages[id]).filter((r) => r && r.n);
+  for (const id of old) delete S.stages[id];
+  const list = STAGES.filter((st) => !st.event);
+  recs.forEach((r, i) => { if (list[i] && !S.stages[list[i].id]) S.stages[list[i].id] = { n: r.n, h: r.h ?? null }; });
 }
 export function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 export function reset() { localStorage.removeItem(KEY); S = fresh(); load(); }
