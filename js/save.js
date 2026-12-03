@@ -8,6 +8,18 @@ const STARTERS = ['0001', '0002', '0003'];
 
 export let S = null;
 
+// 分岐カードのID：分岐タブの内容に合わせて決める（prefer が元キャラの分岐先にあればそれ、なければ最初の分岐先）
+function famCard(kind, rootId, prefer, last = false) {
+  const fam = FAMILY[rootId] || [];
+  const t = fam.includes(prefer) ? prefer : last ? fam[fam.length - 1] : fam[0];
+  return t ? `${kind}:${t}` : null;
+}
+// 一番ランクの高い分岐先（報酬用）
+function topBranch(kind) {
+  let best = null;
+  for (const fam of Object.values(FAMILY)) for (const id of fam) if (!best || CHARS[id].rank > CHARS[best].rank) best = id;
+  return best ? `${kind}:${best}` : null;
+}
 function newChar() { return { lv: 5, exp: 0, board: 0, slots: { s1: null, s2: null, ult: null, e1: null, e2: null, br: null } }; }
 
 function fresh() {
@@ -21,11 +33,48 @@ function fresh() {
   S = s;
   STARTERS.forEach((id) => (s.chars[id] = newChar()));
   // 初期カード：世界線分岐をすぐ体験できるよう、はにょ用の分岐カードを配布
-  const give = ['br:0176', 'sk:狩り', 'ef:H:N', 'ef:A:N', 'ef:C:N'];
-  give.forEach((cid) => CARDS[cid] && addCard(cid, true));
-  const brUid = Object.keys(s.cards).find((u) => s.cards[u].cid === 'br:0176');
+  const starterBr = famCard('br', '0001', '0176');
+  const give = [starterBr, 'sk:狩り', 'ef:H:N', 'ef:A:N', 'ef:C:N'];
+  give.forEach((cid) => cid && CARDS[cid] && addCard(cid, true));
+  const brUid = Object.keys(s.cards).find((u) => s.cards[u].cid === starterBr);
   if (brUid) s.chars['0001'].slots.br = Number(brUid);
   return s;
+}
+
+// シート（分岐タブ・キャラシート）の変更にセーブを合わせる。
+// 使えなくなったキャラ・無くなったカードは消さずに退避し、シートが元に戻れば育成状態ごと復元する。
+function syncWithSheet() {
+  S.stash ||= { chars: {}, cards: {} };
+  const st = S.stash;
+  // 退避していたものが使えるようになっていれば戻す
+  for (const [id, c] of Object.entries(st.chars)) {
+    if (!PLAYABLE.includes(id)) continue;
+    if (c.givenCard != null) delete S.cards[c.givenCard]; // 退避のときに代わりに渡した分岐カードは回収
+    delete c.givenCard;
+    if (!S.chars[id]) S.chars[id] = c;
+    delete st.chars[id];
+  }
+  for (const [u, card] of Object.entries(st.cards)) if (CARDS[card.cid] && !S.cards[u]) { S.cards[u] = card; delete st.cards[u]; }
+  // 使えなくなったキャラ（分岐後になった・シートから消えた）を退避。分岐後なら代わりに分岐カードを渡す
+  for (const id of Object.keys(S.chars)) {
+    if (PLAYABLE.includes(id)) continue;
+    const c = S.chars[id];
+    delete S.chars[id];
+    if (CARDS['br:' + id]) c.givenCard = addCard('br:' + id, true).uid; // 必ず新しい1枚として渡す（戻すときに回収するため）
+    st.chars[id] = c;
+  }
+  // 無くなったカードを退避。別キャラ扱いになった分岐カードは、そのキャラ本人に変換
+  for (const u of Object.keys(S.cards)) {
+    const cid = S.cards[u].cid;
+    if (CARDS[cid]) continue;
+    const id = cid.startsWith('br:') ? cid.slice(3) : null;
+    if (id && PLAYABLE.includes(id) && !S.chars[id]) addChar(id);
+    st.cards[u] = S.cards[u];
+    delete S.cards[u];
+  }
+  for (const c of Object.values(S.chars)) for (const k in c.slots) if (c.slots[k] != null && !S.cards[c.slots[k]]) c.slots[k] = null;
+  S.party = S.party.filter((id) => S.chars[id]);
+  for (const id of Object.keys(S.chars)) if (S.party.length < 3 && !S.party.includes(id)) S.party.push(id);
 }
 
 export function load() {
@@ -37,25 +86,7 @@ export function load() {
   const f = { gems: 0, coins: 0, gpt: 0, mats: {}, chars: {}, cards: {}, nextUid: 1, party: [...STARTERS], stages: {}, counters: {}, claimed: {}, daily: { date: todayStr(), counters: {}, claimed: {} }, settings: { sfx: true, hints: true } };
   for (const k in f) if (S[k] == null) S[k] = f[k];
   for (const k of Object.keys(MAT_NAMES)) S.mats[k] ??= 0;
-  for (const id of Object.keys(S.chars)) {
-    if (!CHARS[id]) { delete S.chars[id]; continue; }
-    // 分岐後キャラは単体で使えなくなったので、分岐カードに変換
-    if (!PLAYABLE.includes(id)) {
-      for (const c of Object.values(S.chars)) for (const k in c.slots) if (c.slots[k] != null && !S.cards[c.slots[k]]) c.slots[k] = null;
-      delete S.chars[id];
-      if (CARDS['br:' + id]) addCard('br:' + id);
-    }
-  }
-  // 無くなったカードを削除。別キャラ扱いになった分岐カードは、そのキャラ本人に変換
-  for (const u of Object.keys(S.cards)) {
-    const cid = S.cards[u].cid;
-    if (CARDS[cid]) continue;
-    const id = cid.startsWith('br:') ? cid.slice(3) : null;
-    if (id && PLAYABLE.includes(id) && !S.chars[id]) addChar(id);
-    delete S.cards[u];
-  }
-  for (const c of Object.values(S.chars)) for (const k in c.slots) if (c.slots[k] != null && !S.cards[c.slots[k]]) c.slots[k] = null;
-  S.party = S.party.filter((id) => S.chars[id]);
+  syncWithSheet();
   if (S.daily.date !== todayStr()) S.daily = { date: todayStr(), counters: {}, claimed: {} };
   count('login', 0); dailyCount('login', 1, true);
   save();
@@ -267,14 +298,14 @@ export const MISSIONS = [
   M('d_ult', '必殺技を3回使う', 'ult', 3, { m: 2 }, true),
   ...[1, 5, 20, 50].map((g, i) => M('clear' + g, `ステージを${g}回クリア`, 'clear', g, [{ gems: 150 }, { gems: 300 }, { gems: 500, crystal: 1 }, { gems: 800, card: 'ef:branch' }][i])),
   ...[50, 300, 1000, 3000].map((g, i) => M('kill' + g, `敵を${g}体倒す`, 'kills', g, [{ coin: 3000 }, { gems: 200, m: 5 }, { gems: 400, l: 5 }, { gems: 800, crystal: 3 }][i])),
-  ...[1, 10, 50, 150].map((g, i) => M('branch' + g, `世界線分岐を${g}回使う`, 'branch', g, [{ card: 'br:EV-002' }, { gems: 300 }, { card: 'bx:0176' }, { gems: 1000, crystal: 3 }][i])),
+  ...[1, 10, 50, 150].map((g, i) => M('branch' + g, `世界線分岐を${g}回使う`, 'branch', g, [{ card: famCard('br', '0002') }, { gems: 300 }, { card: famCard('bx', '0001', '0176') }, { gems: 1000, crystal: 3 }][i])),
   ...[5, 30, 100].map((g, i) => M('ult' + g, `必殺技を${g}回使う`, 'ult', g, [{ gems: 150 }, { gems: 300, l: 3 }, { gems: 600, crystal: 2 }][i])),
   ...[5, 30, 100, 200].map((g, i) => M('board' + g, `ボードのマスを${g}個解放`, 'board', g, [{ s: 10, m: 3 }, { m: 10, l: 3 }, { l: 10, crystal: 2 }, { crystal: 5, gems: 1000 }][i])),
-  ...[1, 5, 15].map((g, i) => M('hard' + g, `高難易度を${g}回クリア`, 'hardClear', g, [{ gems: 300 }, { card: 'bx:0175' }, { gems: 1500, crystal: 5 }][i])),
+  ...[1, 5, 15].map((g, i) => M('hard' + g, `高難易度を${g}回クリア`, 'hardClear', g, [{ gems: 300 }, { card: famCard('bx', CHARS['0175']?.branchOf, '0175') || topBranch('bx') }, { gems: 1500, crystal: 5 }][i])),
   ...[10, 50, 100].map((g, i) => M('gacha' + g, `ガチャを${g}回引く`, 'gacha', g, [{ gems: 200 }, { gems: 500 }, { gems: 1000 }][i])),
   ...[5, 10, 20, 40].map((g, i) => M('own' + g, `キャラを${g}体集める`, 'ownChars', g, [{ gems: 200 }, { gems: 400 }, { gems: 800, crystal: 2 }, { gems: 2000, crystal: 5 }][i])),
   M('noKO', 'ノーダメージKOでボスを倒す(★3クリア)', 'star3', 1, { gems: 300 }),
-  M('dream', '夢特性を解放する', 'dream', 1, { gems: 1000, card: 'bx:3152' }),
+  M('dream', '夢特性を解放する', 'dream', 1, { gems: 1000, card: topBranch('bx') }),
 ];
 export function missionProgress(m) {
   if (m.key === 'ownChars') return Object.keys(S.chars).length;

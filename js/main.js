@@ -1,4 +1,3 @@
-import { boot } from './ui.js';
 
 window.addEventListener('error', (e) => {
   const d = document.createElement('div');
@@ -9,4 +8,8 @@ window.addEventListener('error', (e) => {
 });
 // iOSのダブルタップ拡大を抑止
 document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+// データ（スプレッドシート）を読み込んでから画面を作る
+const { loadData } = await import('./db.js');
+await loadData();
+const { boot } = await import('./ui.js');
 boot();

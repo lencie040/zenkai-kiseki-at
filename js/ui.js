@@ -9,6 +9,7 @@ import { Battle } from './battle.js';
 import { portraitHTML, esc, typeColor, RARITY_COLOR, fmt, toast, RARITIES, charColors } from './util.js';
 import { itemIcon, navIcon, kindIcon, statIcon, moveArt, effectArt, magicCircle } from './icons.js';
 import * as SFX from './sfx.js';
+import { DATA } from './db.js';
 
 const app = document.getElementById('app');
 let current = 'title';
@@ -500,7 +501,7 @@ function gacha() {
   const s = S();
   const fam = SV.pickupFamily();
   const art = {
-    char: ['0150', '0777', '0666'].map((id) => CHARS[id]),
+    char: ['0150', '0777', '0666'].map((id) => CHARS[id]).filter(Boolean),
     card: null,
     limited: FAMILY[fam].slice(0, 3).map((id) => CHARS[id]),
   };
@@ -592,6 +593,13 @@ function shop() {
 }
 
 // ---------- 設定 ----------
+function dataStatus() {
+  const when = DATA.at ? new Date(DATA.at).toLocaleString('ja-JP') : '';
+  const src = { live: `スプレッドシートから最新を取得（${when}）`, cache: `前回取得したデータ（${when}）を使用中。シートを読み込めませんでした`, bundled: 'ゲームに同梱の予備データを使用中。シートを読み込めませんでした' }[DATA.source] || '';
+  const n = `キャラ ${Object.keys(DATA.chars).length}体（使用可 ${DATA.playable.length}体・分岐後 ${Object.values(DATA.family).reduce((a, f) => a + f.length, 0)}体）`;
+  const warn = DATA.warnings?.length ? `<br><span class="muted">シートの注意 ${DATA.warnings.length}件：${DATA.warnings.slice(0, 5).map(esc).join('／')}${DATA.warnings.length > 5 ? ' ほか' : ''}</span>` : '';
+  return `${esc(src)}<br>${n}${warn}`;
+}
 function settings() {
   const s = S();
   const st = s.settings;
@@ -606,12 +614,15 @@ function settings() {
       <li><b>スマホ</b>：左下をドラッグで移動、右側のボタンで攻撃・技</li>
       <li>敵の赤い範囲が出たら回避！ギリギリで避けると<b>ジャスト回避</b>（スロー＋必殺ゲージ増加）</li></ul>
       <h3>世界線分岐</h3>
-      <p>「世界線分岐カード」をキャラに装備すると、戦闘中に名前が同じ・似ているキャラへ一時的に変身できます（例：レンシェー→超古獣レンシェー／レシェ姫、フルリーア→多元軌跡フルリーア／超氷獣フルリーア、もちのー→モチノナイト、くるみ→鉄塊クルルミ）。分岐中は分岐先のステータス・タイプ・固有技・特性になり、約20秒で解除、クールタイム後に再使用できます。分岐後のキャラは単体では使えず、分岐カードでのみ登場します。</p>
+      <p>「世界線分岐カード」をキャラに装備すると、戦闘中にそのキャラの亜種キャラへ一時的に変身できます（例：はにょ→超氷獣はにょ）。どのキャラがどれに分岐できるかは、スプレッドシートの「世界線分岐」タブのとおりです。分岐中は分岐先のステータス・タイプ・固有技・特性になり、約20秒で解除、クールタイム後に再使用できます。分岐後のキャラは単体では使えず、分岐カードでのみ登場します。</p>
       <h3>育成</h3>
       <p>戦闘でEXP・素材を集め、キャラの「軌跡ボード」のマスを順番に解放。ステータス強化・レベル上限解放・技/効果スロット・特性2・必殺強化、最後に夢特性と極オーラが解放されます。</p>
       <h3>ステータス</h3>
       <p>シートのH・A・B・C・D・S（種族値）からポケモン式で実数値を計算。A≧Cのキャラは近接、C＞Aは遠距離。タイプ相性はシートの相性表どおりです（無効は「ほぼ無効」に緩和）。</p>
     </section>
+    <section class="glass pad"><h3>ゲームデータ</h3>
+      <p class="small">${dataStatus()}</p>
+      <div class="row"><button class="btn sm" id="reloadData">シートから読み込み直す</button></div></section>
     <section class="glass pad"><h3>セーブデータ</h3>
       <p class="muted small">ブラウザに自動保存されます。別の端末へ移す時はエクスポート文字列をコピーしてください。</p>
       <div class="row"><button class="btn" id="exp">エクスポート</button><button class="btn" id="imp">インポート</button><button class="btn danger" id="rst">データ初期化</button></div>
@@ -620,6 +631,7 @@ function settings() {
   document.getElementById('optVol').oninput = (e) => { st.volume = Number(e.target.value); SFX.setVolume(st.volume); SV.save(); };
   document.getElementById('optVol').onchange = () => SFX.play('click');
   document.getElementById('optQ').onchange = (e) => { st.quality = e.target.value; SV.save(); };
+  document.getElementById('reloadData').onclick = () => location.reload();
   document.getElementById('optHint').onchange = (e) => { st.hints = e.target.checked; SV.save(); };
   const ta = document.getElementById('saveTxt');
   document.getElementById('exp').onclick = () => { ta.value = SV.exportSave(); ta.select(); toast('セーブ文字列を出力しました'); };

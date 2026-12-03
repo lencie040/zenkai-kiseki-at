@@ -1,5 +1,5 @@
 // ゲームルール：ステータス計算・技・特性・カード・育成ボード・ステージ
-import { DATA } from './data.js';
+import { DATA } from './db.js';
 import { hashStr, mulberry32, kanjiOf, clamp } from './util.js';
 
 export const CHARS = DATA.chars;
