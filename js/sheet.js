@@ -6,7 +6,7 @@ export const TABS = { // 名前: gid
   moves: '1597249880',
   typechart: '1535860723',
   story: '1564436044',
-  branch: '783740137', // 世界線分岐（元キャラ → 1〜3段階目の亜種キャラ）
+  branch: '783740137', // 世界線分岐（元キャラ → 1段階目, 2段階目…の亜種キャラ。列を増やせば何段階でも可）
 };
 // 「アクション用ステータス」タブ(gid=1116326289)は別ゲーム用なので使わない
 export const FORMAT = 2; // 出力形式を変えたら上げる（古いキャッシュを捨てるため）
@@ -97,14 +97,14 @@ export function buildData(csv, images = {}) {
   for (const [cid, c] of Object.entries(chars)) byName[nameKey(c.name)] ??= cid;
 
   // 世界線分岐：分岐タブに書かれた「元キャラ → 亜種キャラ」だけを分岐とする
-  const parent = {}, stage = {};
+  const parent = {}, stage = {}, placed = [];
   for (const r of csv.branch ? parseCSV(csv.branch).slice(1) : []) {
     const [rawId = '', rawName = ''] = r;
     if (!rawId.trim() && !rawName.trim()) continue;
     const pid = /^\d+$/.test(rawId.trim()) ? rawId.trim().padStart(4, '0') : rawId.trim();
     let base = chars[pid] && nameKey(chars[pid].name) === nameKey(rawName) ? pid : byName[nameKey(rawName)] || (chars[pid] ? pid : null);
     if (!base) { warnings.push(`分岐タブ：元キャラ「${rawName}」(${rawId}) がキャラシートにありません`); continue; }
-    for (let s = 1; s <= 3; s++) {
+    for (let s = 1; 1 + s < r.length; s++) { // 3列目以降がすべて「s段階目」
       let cur = base;
       for (let it of (r[1 + s] || '').split(/[、,，]/)) {
         it = it.trim();
@@ -119,11 +119,17 @@ export function buildData(csv, images = {}) {
         const c = byName[nameKey(it)];
         if (!c) { warnings.push(`分岐タブ：「${it}」がキャラシートにありません（${rawName}の行）`); continue; }
         if (c === cur || c === base) continue;
-        parent[c] = cur; stage[c] = s;
+        parent[c] = cur; stage[c] = s; placed.push([c, base, s]);
       }
     }
   }
   const root = (cid) => { const seen = new Set(); while (parent[cid] && !seen.has(cid)) { seen.add(cid); cid = parent[cid]; } return cid; };
+  // 書かれた行と、親をたどった系統が食い違うもの（親の指定を優先する）
+  for (const [c, base, s] of placed) {
+    const rt = root(c);
+    const anc = new Set(); for (let x = c; parent[x] && !anc.has(parent[x]); x = parent[x]) anc.add(parent[x]);
+    if (parent[c] && stage[c] === s && !anc.has(base) && rt !== c) warnings.push(`分岐タブ：「${chars[c].name}」は${chars[base].name}の行にありますが、親をたどると${chars[rt].name}の系統なので、${chars[rt].name}の分岐として扱います`);
+  }
 
   // 能力値が空欄：分岐後なら元キャラ×1.2で補完、それ以外は使用不可
   const noStats = new Set();
