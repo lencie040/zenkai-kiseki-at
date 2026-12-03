@@ -26,7 +26,7 @@ function fresh() {
   const s = {
     v: 1, gems: 3000, coins: 5000, gpt: 0,
     mats: { s: 20, m: 0, l: 0, crystal: 0, ink: 20, wish: 0 },
-    dupRetro: true,
+    retroV2: true,
     chars: {}, cards: {}, nextUid: 1, party: [...STARTERS],
     stages: {}, counters: {}, claimed: {}, daily: { date: todayStr(), counters: {}, claimed: {} },
     settings: { sfx: true, hints: true }, created: Date.now(),
@@ -88,7 +88,7 @@ export function load() {
   for (const k in f) if (S[k] == null) S[k] = f[k];
   for (const k of Object.keys(MAT_NAMES)) S.mats[k] ??= 0;
   migrateStages();
-  dupRetro();
+  retroV2();
   syncWithSheet();
   if (S.daily.date !== todayStr()) S.daily = { date: todayStr(), counters: {}, claimed: {} };
   count('login', 0); dailyCount('login', 1, true);
@@ -104,13 +104,19 @@ function migrateStages() {
   const list = STAGES.filter((st) => !st.event);
   recs.forEach((r, i) => { if (list[i] && !S.stages[list[i].id]) S.stages[list[i].id] = { n: r.n, h: r.h ?? null }; });
 }
-// 凸の実装前に引いたガチャの分：どのキャラが被ったかは記録が無いので、
-// 引いた回数から被った数を見積もって、どのキャラにも使える「虹の想い結晶」で渡す（1回だけ）
-function dupRetro() {
-  if (S.dupRetro) return;
-  S.dupRetro = true;
-  const n = Math.ceil((S.counters.gacha || 0) / 5);
-  if (n > 0) { S.mats.wish += n; S.notice = { kind: 'dupRetro', n, pulls: S.counters.gacha }; }
+// 凸の実装（2026-12-04）より前からあるセーブへの対応（1回だけ）
+// ・ガチャ回数からの換算配布（虹の想い結晶）は取りやめ。すでに届いていたら回収する
+// ・代わりに、実装前の被りが分かっているエンクリシェーの想い結晶を1つ渡す
+const DUP_RELEASE = 1796313200000;
+function retroV2() {
+  if (S.retroV2) return;
+  S.retroV2 = true;
+  const old = !S.created || S.created < DUP_RELEASE;
+  if (S.notice?.kind === 'dupRetro') { S.mats.wish = Math.max(0, S.mats.wish - S.notice.n); delete S.notice; }
+  else if (S.dupRetro && old) S.mats.wish = Math.max(0, S.mats.wish - Math.ceil((S.counters.gacha || 0) / 5));
+  delete S.dupRetro;
+  const ENC = '1000';
+  if (old && S.chars[ENC]) { S.chars[ENC].memo = (S.chars[ENC].memo || 0) + 1; S.notice = { kind: 'gift', id: ENC, n: 1 }; }
 }
 export function takeNotice() { const n = S.notice; delete S.notice; if (n) save(); return n; }
 export function save() { localStorage.setItem(KEY, JSON.stringify(S)); }

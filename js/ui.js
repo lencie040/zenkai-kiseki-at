@@ -164,11 +164,11 @@ function home() {
     <section class="mats glass">${MAT_KEYS.map((k) => `<span title="${SV.MAT_NAMES[k]}">${ico(k)}<b>${fmt(s.mats[k])}</b><small>${SV.MAT_NAMES[k]}</small></span>`).join('')}</section>
     <p class="muted center small">クリア済みステージ ${cleared}/${STAGES.length} ・ 所持キャラ ${Object.keys(s.chars).length}/${PLAYABLE.length}</p>`, 'home');
   const nt = SV.takeNotice();
-  if (nt?.kind === 'dupRetro') {
-    modal(`<h2>${ico('wish')} 凸が実装されました</h2>
-      <p>キャラが被ると、そのキャラ専用の凸素材「想い結晶」が手に入るようになりました。キャラ画面の「凸」で最大5回まで強化できます（1凸と完凸は特に強力）。</p>
-      <p>これまでに引いたガチャ（${fmt(nt.pulls)}回）の分として、どのキャラにも使える<b>虹の想い結晶 ×${nt.n}</b>をお届けしました。</p>
-      <p class="muted small">以前の被りは、どのキャラが被ったかの記録が残っていないため、引いた回数（5回につき1個）から換算しています。</p>
+  if (nt?.kind === 'gift' && CHARS[nt.id]) {
+    const gc = CHARS[nt.id];
+    modal(`<h2>${ico('memo')} 凸が実装されました</h2>
+      <div class="newchar">${portraitHTML(gc, 'mini')}<b>${esc(gc.name)}の想い結晶 ×${nt.n}</b></div>
+      <p>キャラが被ると、そのキャラ専用の凸素材「想い結晶」が手に入るようになりました。実装前に被っていた分をお届けしました。キャラ画面の「凸」で使えます（1凸と完凸は特に強力）。</p>
       <div class="row center"><button class="btn primary" data-close>OK</button></div>`);
   }
 }
