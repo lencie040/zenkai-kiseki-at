@@ -23,6 +23,7 @@ const tierOf = (id) => SV.charTier(id);
 const tierStars = (id) => `<span class="tier t${tierOf(id)}">${'★'.repeat(tierOf(id))}</span>`;
 const rankBadge = (n) => `<span class="rankb">RANK <b>${n}</b></span>`;
 const ico = (k) => `<span class="i-item">${itemIcon(k)}</span>`;
+const scenery = (key) => `--scene:url('${new URL('../img/scenes/' + key + '.webp', import.meta.url)}')`;
 const MAT_KEYS = Object.keys(SV.MAT_NAMES);
 
 function costHTML(cost) {
@@ -104,18 +105,20 @@ export function cardTile(cid, inst, extra = '') {
 
 // ---------- タイトル ----------
 function title() {
-  const picks = ['0150', '0345', '0001', '0777', '0666', '0333', '1000', '0888', '0023', '0002'].map((id) => CHARS[id]).filter(Boolean);
-  app.innerHTML = `<div class="title-screen">
-    <div class="title-mc">${magicCircle('#7ad8ff')}</div>
-    <div class="title-bg">${picks.map((c, i) => `<div class="tb" style="--i:${i}">${portraitHTML(c)}</div>`).join('')}</div>
-    <div class="title-sparks">${Array.from({ length: 24 }, (_, i) => `<i style="--x:${(i * 37) % 100}%;--d:${(i % 7) * 0.7}s;--s:${0.6 + (i % 5) * 0.2}"></i>`).join('')}</div>
+  app.innerHTML = `<main class="title-screen">
+    <div class="title-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="title-sparks" aria-hidden="true">${Array.from({ length: 20 }, (_, i) => `<i style="--x:${(i * 37) % 100}%;--d:-${i * 2.4}s;--s:${0.45 + (i % 5) * 0.2}"></i>`).join('')}</div>
     <div class="title-main">
-      <div class="title-pre">ZENKAI KISEKI</div>
-      <div class="title-logo">全界軌跡<span>AT</span></div>
-      <div class="title-sub">― 世界線を越えて、軌跡は分岐する ―</div>
-      <button class="btn big primary shine" id="startBtn">TAP TO START</button>
-      <div class="title-note">オリジナルキャラクター育成型3Dアクション ／ 全${PLAYABLE.length}キャラ</div>
-    </div></div>`;
+      <div class="title-brand">
+        <div class="title-emblem" aria-hidden="true"><img src="img/compass.svg" alt=""></div>
+        <h1 class="title-logo">全界軌跡<span>AT</span></h1>
+        <div class="title-pre" lang="en">ZENKAI KISEKI</div>
+        <div class="title-sub">世界線を越えて、軌跡は分岐する</div>
+      </div>
+      <button id="startBtn" aria-label="ゲームを始める">TAP TO START</button>
+    </div>
+    <div class="title-note">オリジナルキャラクター育成型3Dアクション <span>全${PLAYABLE.length}キャラ</span></div>
+  </main>`;
   document.getElementById('startBtn').onclick = () => { SFX.unlock(); SFX.play('unlock'); go('home'); };
 }
 
@@ -130,7 +133,7 @@ function home() {
   const line = lead.abilities[0]?.name || lead.name;
   const next = STAGES.find((st) => !s.stages[st.id]?.n && stageUnlocked(st));
   page(`
-    <section class="home-hero" style="--c1:${c1};--c2:${c2};--tc:${typeColor(lead.types[0])}">
+    <section class="home-hero" style="${scenery(next?.chapterKey || 'A6')};--c1:${c1};--c2:${c2};--tc:${typeColor(lead.types[0])}">
       <div class="hero-stage">
         <div class="hero-aura"></div><div class="hero-ring">${magicCircle(typeColor(lead.types[0]))}</div>
         <div class="hero-pt">${portraitHTML(lead, 'hero')}</div>
@@ -142,7 +145,7 @@ function home() {
         <div>${typeChips(lead.types)} ${rankBadge(lead.rank)}</div>
         <div class="hero-lv">Lv <b>${s.chars[lead.id].lv}</b></div>
         <div class="party-mini">${s.party.map((id, i) => `<div class="pmini ${i === 0 ? 'lead' : ''}">${portraitHTML(CHARS[id], 'mini')}</div>`).join('')}</div>
-        ${next ? `<div class="next-stage">NEXT ▶ ${esc(next.chapterName)} ${esc(next.num || '')}「${esc(next.name)}」</div>` : ''}
+        ${next ? `<div class="next-stage"><b>NEXT</b> ${esc(next.chapterName)} ${esc(next.num || '')}「${esc(next.name)}」</div>` : ''}
         <div class="row">
           <button class="btn big primary shine sortie" data-go="stages">${navIcon('sortie')}出撃</button>
           <button class="btn" data-go="party">${navIcon('party')}編成</button>
@@ -186,7 +189,7 @@ function stages() {
   page(pageTitle('stages', 'ステージ選択', '全界のエリアを巡り、各地の主を倒そう') + CHAPTERS.map((ch) => {
     const col = ch.event ? '#ff5a9a' : ch.color;
     const done = ch.stages.filter((st) => s.stages[st.id]?.n).length;
-    return `<section class="chapter" style="--cc:${col}">
+    return `<section class="chapter" style="${scenery(ch.key)};--cc:${col}">
       <div class="ch-head"><div class="ch-season">${ch.event ? 'EVENT' : `AREA ${ch.no}`}</div><h2>${esc(ch.name)}</h2><div class="ch-prog">${done}/${ch.stages.length}</div></div>
       <div class="stage-list">${ch.stages.map((st) => {
         const rec = s.stages[st.id] || {};
@@ -198,7 +201,7 @@ function stages() {
             <div class="st-sub">推奨Lv<b>${st.lv}</b> ・ BOSS ${esc(boss.name)} ${typeChips(boss.types)}</div>
             <div class="st-stars"><span>NORMAL ${starsOf(rec.n || 0)}</span><span class="hd">HARD ${starsOf(rec.h || 0)}</span></div></div>
           <div class="st-btns">${un ? `<button class="btn primary sm" data-stage="${st.id}">挑戦</button>
-            ${rec.n ? `<button class="btn danger sm" data-stage="${st.id}" data-hard="1">HARD</button>` : ''}` : '<span class="lock">🔒</span>'}</div>
+            ${rec.n ? `<button class="btn danger sm" data-stage="${st.id}" data-hard="1">HARD</button>` : ''}` : '<span class="lock" role="img" aria-label="未解放"></span>'}</div>
         </div>`;
       }).join('')}</div></section>`;
   }).join(''));
@@ -210,7 +213,7 @@ function preBattle(st, hard) {
   const w = stageWaves(st, hard);
   const rw = stageRewards(st, hard);
   const boss = CHARS[st.boss];
-  const m = modal(`<div class="pb-head ${hard ? 'hard' : ''}"><div class="pb-boss">${portraitHTML(boss, 'big')}</div>
+  const m = modal(`<div style="${scenery(st.chapterKey)}" class="pb-head ${hard ? 'hard' : ''}"><div class="pb-boss">${portraitHTML(boss, 'big')}</div>
       <div><div class="pb-tag">${hard ? 'HARD' : 'NORMAL'}</div><h2>${esc(st.name)}</h2>
       <div>敵Lv ${w.lv} 前後 ・ 3WAVE</div><div>BOSS <b>${esc(boss.name)}</b> ${typeChips(boss.types)}</div></div></div>
     <h3>出撃メンバー</h3>

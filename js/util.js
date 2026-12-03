@@ -76,14 +76,26 @@ export function kanjiCanvas(ch, size = 256) {
   const [c1, c2] = charColors(ch);
   const r = size / 2;
   const grad = g.createRadialGradient(r * 0.8, r * 0.7, r * 0.1, r, r, r);
-  grad.addColorStop(0, '#ffffff');
-  grad.addColorStop(0.25, c1);
-  grad.addColorStop(1, c1);
+  grad.addColorStop(0, c1);
+  grad.addColorStop(0.57, c1);
+  grad.addColorStop(1, '#162a47');
   g.fillStyle = grad;
   g.beginPath(); g.arc(r, r, r * 0.92, 0, Math.PI * 2); g.fill();
   g.lineWidth = size * 0.06; g.strokeStyle = c2; g.stroke();
-  g.lineWidth = size * 0.015; g.strokeStyle = '#00000055';
-  g.beginPath(); g.arc(r, r, r * 0.96, 0, Math.PI * 2); g.stroke();
+  // 外周の金属縁と文字盤
+  const trim = g.createLinearGradient(0, 0, size, size);
+  for (const [pos, col] of [[0,'#795837'], [.32,'#fff7ce'], [.68,'#ac8351'], [1,'#ffe0a1']]) trim.addColorStop(pos, col);
+  g.strokeStyle = trim;
+  for (const [radius, width] of [[.965, .024], [.86, .015], [.75, .006]]) {
+    g.lineWidth = size * width;
+    g.beginPath(); g.arc(r, r, r * radius, 0, Math.PI * 2); g.stroke();
+  }
+  g.save(); g.translate(r, r); g.fillStyle = '#fff2c9';
+  for (let i = 0; i < 32; i++) {
+    g.fillRect(-r * .015, -r * .84, r * .03, r * (i % 8 ? .04 : .12));
+    g.rotate(Math.PI / 16);
+  }
+  g.restore();
   const fg = luminance(c1) > 0.6 ? '#1d1d26' : '#ffffff';
   g.font = `900 ${size * 0.56}px "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif`;
   g.textAlign = 'center'; g.textBaseline = 'middle';

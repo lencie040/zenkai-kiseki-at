@@ -6,10 +6,13 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CHARS, typeMult, BAL, buildEnemySpec } from './game.js';
 import { kanjiCanvas, imgPath, typeColor, clamp, portraitHTML, esc, charColors } from './util.js';
+import { navIcon } from './icons.js';
+import { arenaFloor, arenaRim } from './arena.js';
 import * as SFX from './sfx.js';
 
 const ARENA_R = 23;
 const tmpV = new THREE.Vector3();
+const screenUp = new THREE.Vector3();
 // 1を超える色はブルーム（発光）の対象になる
 const hdr = (c, k = 2) => new THREE.Color(c).multiplyScalar(k);
 const easeOutBack = (x) => 1 + 2.7 * Math.pow(x - 1, 3) + 1.7 * Math.pow(x - 1, 2);
@@ -46,19 +49,6 @@ function getDotTex() {
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   dotTex = new THREE.CanvasTexture(c);
   return dotTex;
-}
-function gridTex(color) {
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const g = c.getContext('2d');
-  g.fillStyle = color; g.fillRect(0, 0, 256, 256);
-  g.strokeStyle = 'rgba(255,255,255,0.13)'; g.lineWidth = 2;
-  for (let i = 0; i <= 256; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
-  g.fillStyle = 'rgba(0,0,0,0.08)';
-  for (let i = 0; i < 40; i++) g.fillRect(Math.random() * 256, Math.random() * 256, 6, 6);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(10, 10);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
 }
 function canvasTex(S, draw, srgb = true) {
   const c = document.createElement('canvas'); c.width = c.height = S;
@@ -160,7 +150,7 @@ class Unit {
     this.sprite.center.set(0.5, 0);
     this.g.add(this.sprite);
     this.applyTexture();
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(this.radius * 3, this.radius * 3), new THREE.MeshBasicMaterial({ map: getDotTex(), color: 0x000000, transparent: true, opacity: 0.6, depthWrite: false }));
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(this.radius * 3.7, this.radius * 3.2), new THREE.MeshBasicMaterial({ map: getDotTex(), color: 0x000000, transparent: true, opacity: 0.6, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.02;
     this.g.add(shadow);
     const ringColor = this.team === 'ally' ? 0x4fc3ff : this.role === 'boss' ? 0xff2a6a : 0xff5a4f;
@@ -172,9 +162,9 @@ class Unit {
     this.g.add(this.ring);
     if (this.role !== 'boss') {
       const w = 1.5;
-      this.hpBg = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x111111, transparent: true, opacity: 0.7, depthTest: false }));
+      this.hpBg = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x091429, transparent: true, opacity: 0.85, depthTest: false }));
       this.hpBg.center.set(0, 0.5); this.hpBg.scale.set(w, 0.13, 1); this.hpBg.position.set(-w / 2, h + 0.35, 0);
-      this.hpFill = new THREE.Sprite(new THREE.SpriteMaterial({ color: this.team === 'ally' ? 0x5dff8a : 0xff5a5a, depthTest: false }));
+      this.hpFill = new THREE.Sprite(new THREE.SpriteMaterial({ color: this.team === 'ally' ? 0x5dffbc : 0xff645e, transparent: true, depthTest: false }));
       this.hpFill.center.set(0, 0.5); this.hpFill.scale.set(w, 0.1, 1); this.hpFill.position.set(-w / 2, h + 0.35, 0.01);
       this.hpFill.renderOrder = 11; this.hpBg.renderOrder = 10; this.hpW = w;
       this.g.add(this.hpBg, this.hpFill);
@@ -367,21 +357,23 @@ export class Battle {
     this.theme = theme;
     const accent = new THREE.Color(theme[0]).offsetHSL(0, 0.25, 0.3);
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(theme[1]).multiplyScalar(0.6);
-    this.scene.fog = new THREE.Fog(this.scene.background, 28, 62);
+    this.scene.background = new THREE.Color(theme[0]).lerp(new THREE.Color('#86bde2'), 0.32);
+    this.scene.fog = new THREE.Fog(this.scene.background, 32, 56);
     this.camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 200);
     this.camOff = new THREE.Vector3(0, 15, 12);
     this.camPos = new THREE.Vector3(0, 15, 18);
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.1));
     const dl = new THREE.DirectionalLight(0xffffff, 1.2); dl.position.set(8, 20, 10); this.scene.add(dl);
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(ARENA_R + 1, 72), new THREE.MeshStandardMaterial({ map: gridTex(theme[0]), roughness: 0.85, metalness: 0.1 }));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(ARENA_R + 1, 72), new THREE.MeshBasicMaterial({ map: arenaFloor(theme[0], this.hi) }));
     floor.rotation.x = -Math.PI / 2; this.scene.add(floor);
     // 床の魔法陣（ゆっくり回転・発光）
-    this.rune = new THREE.Mesh(new THREE.PlaneGeometry(ARENA_R * 1.7, ARENA_R * 1.7), new THREE.MeshBasicMaterial({ map: getRuneTex(), color: accent.clone().multiplyScalar(0.55), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.rune = new THREE.Mesh(new THREE.PlaneGeometry(ARENA_R * 1.7, ARENA_R * 1.7), new THREE.MeshBasicMaterial({ map: getRuneTex(), color: accent.clone().multiplyScalar(0.55), transparent: true, opacity: 0.095, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.rune.rotation.x = -Math.PI / 2; this.rune.position.y = 0.03; this.scene.add(this.rune);
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), new THREE.MeshStandardMaterial({ color: new THREE.Color(theme[1]).multiplyScalar(0.9), roughness: 1 }));
-    outer.rotation.x = -Math.PI / 2; outer.position.y = -0.05; this.scene.add(outer);
-    const edge = new THREE.Mesh(new THREE.TorusGeometry(ARENA_R + 0.6, 0.12, 8, 128), new THREE.MeshBasicMaterial({ color: hdr(0x9fe8ff, 1.8) }));
+    arenaRim(this.scene, ARENA_R, theme, this.hi);
+    const foundation = new THREE.Mesh(new THREE.CylinderGeometry(ARENA_R + 1, ARENA_R - 1, 5, 72, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x536380, flatShading: true }));
+    foundation.position.y = -2.5; this.scene.add(foundation);
+    const edge = new THREE.Mesh(new THREE.TorusGeometry(ARENA_R + 0.6, 0.12, 8, 128), new THREE.MeshBasicMaterial({ color: hdr(0xffd494, 1.15) }));
     edge.rotation.x = Math.PI / 2; edge.position.y = 0.1; this.scene.add(edge);
     // 光の結界
     const wall = new THREE.Mesh(new THREE.CylinderGeometry(ARENA_R + 0.6, ARENA_R + 0.6, 2.2, 128, 1, true), new THREE.MeshBasicMaterial({ map: getFadeTex(), color: accent.clone().lerp(new THREE.Color(0x9fe8ff), 0.5).multiplyScalar(0.55), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
@@ -391,9 +383,9 @@ export class Battle {
     for (let i = 0; i < 12; i++) {
       const a = i / 12 * Math.PI * 2;
       const hgt = 2 + (i % 3) * 1.4;
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.85, hgt, 8), new THREE.MeshStandardMaterial({ color: 0x5a6078, roughness: 0.6, metalness: 0.2 }));
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.85, hgt, 8), new THREE.MeshStandardMaterial({ flatShading: true, color: 0x405273, roughness: 0.6, metalness: 0.2 }));
       p.position.set(Math.cos(a) * (ARENA_R + 3), hgt / 2, Math.sin(a) * (ARENA_R + 3));
-      const top = new THREE.Mesh(new THREE.OctahedronGeometry(0.5), new THREE.MeshBasicMaterial({ color: accent.clone().multiplyScalar(2.2) }));
+      const top = new THREE.Mesh(new THREE.OctahedronGeometry(0.5), new THREE.MeshStandardMaterial({ color: accent, emissive: accent.clone().multiplyScalar(0.56), flatShading: true }));
       top.scale.y = 1.6;
       top.position.set(p.position.x, hgt + 0.9, p.position.z);
       top.userData.spin = 0.5 + Math.random(); top.userData.y0 = top.position.y; top.userData.ph = Math.random() * 6;
@@ -416,7 +408,7 @@ export class Battle {
     if (this.hi) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.85, 0.55, 0.92);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.46, 0.3, 1.02);
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
     }
@@ -446,7 +438,7 @@ export class Battle {
         <button class="bt bt-s1" data-act="s1"><span class="nm"></span><span class="key">L</span><i class="cd"></i></button>
         <button class="bt bt-s0" data-act="s0"><span class="nm"></span><span class="key">K</span><i class="cd"></i></button>
         <button class="bt bt-dodge" data-act="dodge"><span class="nm">回避</span><span class="key">Space</span><i class="cd"></i></button>
-        <button class="bt bt-atk" data-act="atk"><span class="nm">攻撃</span><span class="key">J</span></button>
+        <button class="bt bt-atk" data-act="atk"><span class="nm">${navIcon('sortie')}攻撃</span><span class="key">J</span></button>
       </div>
       <div class="b-hint">移動 WASD／攻撃 J・クリック／技 K L I／必殺 U／回避 Space／世界線分岐 B／操作切替 Q</div>
       <div class="b-float"></div>
@@ -1330,7 +1322,7 @@ export class Battle {
     }
     const now = performance.now() / 1000;
     for (const s of this.spinners) { s.rotation.y += s.userData.spin * real; s.position.y = s.userData.y0 + Math.sin(now * 1.5 + s.userData.ph) * 0.25; }
-    this.rune.rotation.z += real * 0.04;
+    this.rune.rotation.z += real * 0.014;
     const ap = this.ambient.geometry.attributes.position.array;
     for (let i = 1; i < ap.length; i += 3) { ap[i] += real * 0.6; if (ap[i] > 9) ap[i] = 0; }
     this.ambient.geometry.attributes.position.needsUpdate = true;
@@ -1379,6 +1371,8 @@ export class Battle {
       else this.shakeA = 0;
       this.camera.lookAt(this.camPos.x - this.camOff.x, 1, this.camPos.z - this.camOff.z);
     }
+    // スプライトと同じ、画面に平行な面にHPと目印を置く。
+    screenUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
     const now = performance.now() / 1000;
     for (const u of this.units) {
       if (!u.alive) continue;
@@ -1407,12 +1401,17 @@ export class Battle {
       u.glow.material.opacity = (u.auraOp || 0) * (0.75 + Math.sin(now * 5) * 0.25);
       u.ring.material.color.set(u.team === 'ally' ? (u.isLeader ? 0xffd34f : u.summoned ? 0xaaffcc : 0x4fc3ff) : u.role === 'boss' ? 0xff2a6a : 0xff5a4f).multiplyScalar(u.isLeader || u.role === 'boss' ? 1.6 : 1.2);
       u.ring.rotation.z += real * (u.formKey === 'branch' ? 3 : 0.5);
-      if (u.hpFill) { const k = Math.max(0, u.hp / u.maxHp); u.hpFill.scale.x = u.hpW * k; }
+      if (u.hpFill) {
+        u.hpBg.position.copy(u.sprite.position).addScaledVector(screenUp, u.sprite.scale.y + 0.18);
+        u.hpBg.position.x -= u.hpW / 2;
+        u.hpFill.position.copy(u.hpBg.position);
+        u.hpFill.scale.x = u.hpW * Math.max(0, u.hp / u.maxHp);
+      }
     }
     // 操作キャラの目印
     const LD = this.leader;
     this.marker.visible = !!(LD && LD.alive && !this.over);
-    if (this.marker.visible) { this.marker.position.set(LD.pos.x, LD.h + 0.9 + Math.sin(now * 5) * 0.15, LD.pos.z); this.marker.rotation.y += real * 3; }
+    if (this.marker.visible) { this.marker.position.copy(LD.pos).add(LD.sprite.position).addScaledVector(screenUp, LD.sprite.scale.y + 0.7 + Math.sin(now * 5) * 0.1); this.marker.rotation.y += real * 3; }
     // コンボ
     if (this.comboT > 0) { this.comboT -= real; if (this.comboT <= 0) this.$('.b-combo').classList.remove('on'); }
     // 数字
@@ -1500,6 +1499,7 @@ export class Battle {
     window.removeEventListener('keyup', this.onKey);
     window.removeEventListener('pointerup', this.onMouse);
     clearTimeout(this.bannerTO); clearTimeout(this.cutTO); clearTimeout(this.vigTO);
+    this.composer?.passes.forEach((pass) => pass.dispose?.());
     this.composer?.dispose?.();
     this.renderer.dispose();
     this.renderer.forceContextLoss?.();
