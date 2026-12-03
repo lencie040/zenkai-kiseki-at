@@ -3,15 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-  <meta name="theme-color" content="#0d1024">
+  <meta name="theme-color" content="#0a0c1e">
+  <meta name="description" content="全界軌跡AT — オリジナルキャラクター育成型3Dアクション">
   <title>全界軌跡AT</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=M+PLUS+Rounded+1c:wght@500;700;800;900&display=swap">
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">
-  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  } }
   </script>
 </head>
 <body>
-  <div id="app"><div class="loading">全界軌跡AT 読み込み中…</div></div>
+  <div id="app"><div class="loading"><div class="ld-logo">全界軌跡<b>AT</b></div><div class="ld-bar"><i></i></div></div></div>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

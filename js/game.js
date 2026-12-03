@@ -436,7 +436,7 @@ function parseRange(s) {
   }
   return out.length ? out : [[1, 30]];
 }
-const numbered = Object.values(CHARS).filter((c) => c.no != null && !/\[/.test(c.id) && !c.id.startsWith('EV'));
+const numbered = Object.values(CHARS).filter((c) => c.no != null && !c.noStats && !/\[/.test(c.id) && !c.id.startsWith('EV'));
 
 export const STAGES = [];
 (() => {

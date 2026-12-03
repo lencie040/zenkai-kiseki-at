@@ -28,19 +28,20 @@ DEFAULT_IMG_SRC = [
     '/Volumes/レンシェーのSSD/ALL/イラスト',
 ]
 
-# ---- 遊べるキャラの範囲 -------------------------------------------------
-# 0001〜0030 と ランク10以上 ＋ 世界線分岐の例に出てきた元キャラ
-EXTRA_PLAYABLE = ['0150', '0345', '0333']   # レンシェー / フルリーア / グラムシェー
-
 # ---- 世界線分岐(名前が同じ／似ている)の手動指定 ----------------------------
-# 自動判定(名前の包含)に加えて追加するもの。キー=元キャラ名, 値=分岐先キャラ名
+# 自動判定(他キャラの名前を含む＝分岐後)に加えて追加するもの。キー=元キャラ名, 値=分岐後キャラ名
 MANUAL_BRANCH = {
     'もちのー': ['モチノナイト', '超餅獣モチノウ'],
     'くるみ': ['鉄塊クルルミ'],
     'レンシェー': ['レシェ姫'],
 }
-# 先頭の飾り(肩書き)を外して「核になる名前」を求めるためのパターン
-PREFIX_RE = re.compile(r'^(多元軌跡|想元軌跡|覚醒|超.獣|ヒカリ✦|アカネ✦|コトラ・)')
+# 名前が偶然含まれているだけで分岐ではない組み合わせ（分岐後キャラ名: 元キャラ名）
+NOT_BRANCH = {
+    'アクアマリンはかせ': 'マリン',
+    'くっしょん': 'くっし',
+}
+# 名前を含むかの判定に使う元キャラ名の最小文字数（短すぎる名前の誤判定防止）
+MIN_BASE_LEN = 3
 
 
 def fetch():
@@ -123,34 +124,72 @@ def main():
             'img': None,
         }
 
-    # ---- 遊べるキャラ
-    playable = []
-    for cid, c in chars.items():
-        n = c['no']
-        if (n is not None and 1 <= n <= 30 and re.fullmatch(r'\d{4}', cid)) or c['rank'] >= 10 or cid in EXTRA_PLAYABLE:
-            playable.append(cid)
-
-    # ---- 世界線分岐ファミリー
+    # ---- 世界線分岐：元キャラ(root)の判定
+    # 他のキャラの名前を含む(例: 超古獣レンシェー ⊃ レンシェー)キャラは「分岐後」。
+    # 季節違い（〜（水着）など）も分岐後扱い。分岐後キャラは単体では使えず、分岐カードで変身する。
+    def variant(cid, name):
+        return cid.startswith('EV') or '[' in cid or bool(re.search(r'（.*?）|\(.*?\)', name))
     by_name = {c['name']: cid for cid, c in chars.items()}
+    manual_parent = {}
+    for base, extra in MANUAL_BRANCH.items():
+        for x in extra:
+            if x in by_name and base in by_name:
+                manual_parent[by_name[x]] = by_name[base]
+    parent = {}
+    for cid, c in chars.items():
+        if cid in manual_parent:
+            parent[cid] = manual_parent[cid]
+            continue
+        nx = norm(c['name'])
+        cands = []
+        for oid, o in chars.items():
+            if oid == cid:
+                continue
+            no = norm(o['name'])
+            if len(no) < MIN_BASE_LEN or no not in nx:
+                continue
+            if no == nx and not (variant(cid, c['name']) and not variant(oid, o['name'])):
+                continue
+            if NOT_BRANCH.get(c['name']) == o['name']:
+                continue
+            cands.append(oid)
+        if cands:
+            cands.sort(key=lambda o: (len(norm(chars[o]['name'])), variant(o, chars[o]['name']), chars[o]['no'] or 99999))
+            parent[cid] = cands[0]
+
+    def root(cid):
+        seen = set()
+        while cid in parent and cid not in seen:
+            seen.add(cid)
+            cid = parent[cid]
+        return cid
+
+    # 能力値が空欄のキャラ：分岐後なら元キャラ×1.2で補完、それ以外は使用不可
+    stat_rows = {r['全界番号'].strip(): r for r in rows}
+    no_stats = set()
+    for cid, c in chars.items():
+        r = stat_rows.get(cid)
+        if r and not r['H'].strip():
+            rt = root(cid)
+            if rt != cid:
+                for k in 'HABCDS':
+                    c[k] = int(chars[rt][k] * 1.2)
+                c['estimated'] = True
+            else:
+                no_stats.add(cid)
+                c['noStats'] = True
+
     family = {}
-    for pid in playable:
-        p = chars[pid]
-        key = core(p['name'])
-        targets = []
-        if len(key) >= 3:
-            for cid, c in chars.items():
-                if cid != pid and key in norm(c['name']):
-                    targets.append(cid)
-        for base, extra in MANUAL_BRANCH.items():
-            if key == base or norm(p['name']) == base:
-                targets += [by_name[x] for x in extra if x in by_name]
-        # 自分と同名の別バージョンのみ等は残す。重複除去
-        seen = []
-        for t in targets:
-            if t not in seen and t != pid:
-                seen.append(t)
-        if seen:
-            family[pid] = seen
+    for cid in chars:
+        rt = root(cid)
+        if rt != cid:
+            family.setdefault(rt, []).append(cid)
+            chars[cid]['branchOf'] = rt
+    for rt in family:
+        family[rt].sort(key=lambda x: (chars[x]['rank'], chars[x]['no'] or 99999))
+
+    playable = [cid for cid in chars if cid not in parent and cid not in no_stats]
+    playable.sort(key=lambda x: (chars[x]['no'] is None, chars[x]['no'] or 0, x))
 
     # ---- 技
     moves = []
@@ -232,7 +271,7 @@ def main():
     js = '// 自動生成ファイル: tools/build_data.py で作り直してください\nexport const DATA = ' + \
         json.dumps(out, ensure_ascii=False, separators=(',', ':')) + ';\n'
     open(os.path.join(ROOT, 'js', 'data.js'), 'w', encoding='utf-8').write(js)
-    print(f'chars={len(chars)} playable={len(playable)} family={len(family)} moves={len(moves)} images={len(found)}')
+    print(f'chars={len(chars)} playable={len(playable)} family={len(family)} branchForms={sum(map(len, family.values()))} noStats={len(no_stats)} moves={len(moves)} images={len(found)}')
     for pid, t in family.items():
         print(' ', chars[pid]['name'], '->', ', '.join(chars[x]['name'] for x in t))
 

@@ -1,11 +1,18 @@
 // 3Dアクションバトル（Three.js）
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CHARS, typeMult, BAL, buildEnemySpec } from './game.js';
 import { kanjiCanvas, imgPath, typeColor, clamp, portraitHTML, esc, charColors } from './util.js';
+import * as SFX from './sfx.js';
 
 const ARENA_R = 23;
-const UP = new THREE.Vector3(0, 1, 0);
 const tmpV = new THREE.Vector3();
+// 1を超える色はブルーム（発光）の対象になる
+const hdr = (c, k = 2) => new THREE.Color(c).multiplyScalar(k);
+const easeOutBack = (x) => 1 + 2.7 * Math.pow(x - 1, 3) + 1.7 * Math.pow(x - 1, 2);
 
 // ---------- テクスチャ ----------
 const texCache = new Map();
@@ -53,6 +60,65 @@ function gridTex(color) {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+function canvasTex(S, draw, srgb = true) {
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  draw(c.getContext('2d'), S);
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+// 魔法陣（床・分岐・ボス必殺の予兆で共用）
+let runeT = null;
+function getRuneTex() {
+  if (runeT) return runeT;
+  runeT = canvasTex(1024, (g, S) => {
+    g.translate(S / 2, S / 2); g.strokeStyle = '#fff'; g.fillStyle = '#fff';
+    const circ = (r, w) => { g.lineWidth = w; g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.stroke(); };
+    circ(500, 7); circ(472, 2); circ(384, 5); circ(362, 1.5); circ(210, 3); circ(196, 1.5); circ(92, 3);
+    for (let i = 0; i < 120; i++) {
+      const a = i / 120 * Math.PI * 2, l = i % 10 === 0 ? 34 : 12;
+      g.lineWidth = i % 10 === 0 ? 4 : 2; g.beginPath();
+      g.moveTo(Math.cos(a) * 472, Math.sin(a) * 472); g.lineTo(Math.cos(a) * (472 - l), Math.sin(a) * (472 - l)); g.stroke();
+    }
+    const glyphs = '全界軌跡世線分岐星環時空律因果夢幻光闇炎氷雷風';
+    g.font = 'bold 44px serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let i = 0; i < 36; i++) { g.save(); g.rotate(i / 36 * Math.PI * 2); g.translate(0, -420); g.fillText(glyphs[i % glyphs.length], 0, 0); g.restore(); }
+    g.lineWidth = 4;
+    for (let k = 0; k < 2; k++) {
+      g.beginPath();
+      for (let i = 0; i <= 3; i++) { const a = i / 3 * Math.PI * 2 + k * Math.PI / 3 - Math.PI / 2; const x = Math.cos(a) * 362, y = Math.sin(a) * 362; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+      g.stroke();
+    }
+    g.lineWidth = 3;
+    for (let k = 0; k < 2; k++) { g.save(); g.rotate(k * Math.PI / 4); g.strokeRect(-138, -138, 276, 276); g.restore(); }
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 - Math.PI / 2; g.beginPath(); g.arc(Math.cos(a) * 285, Math.sin(a) * 285, 26, 0, Math.PI * 2); g.lineWidth = 3; g.stroke(); }
+  });
+  runeT.anisotropy = 4;
+  return runeT;
+}
+let fadeT = null; // 縦グラデ（光の壁）
+function getFadeTex() {
+  return fadeT ||= canvasTex(128, (g, S) => {
+    const gr = g.createLinearGradient(0, S, 0, 0);
+    gr.addColorStop(0, '#fff'); gr.addColorStop(0.35, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  });
+}
+let starT = null; // ヒット時の閃光
+function getStarTex() {
+  return starT ||= canvasTex(128, (g, S) => {
+    const h = S / 2;
+    const gr = g.createRadialGradient(h, h, 0, h, h, h);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.18, 'rgba(255,255,255,0.8)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.12)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+    g.fillStyle = '#fff';
+    for (const [w, l] of [[5, h], [3, h * 0.6]]) {
+      g.save(); g.translate(h, h); if (l < h) g.rotate(Math.PI / 4);
+      for (let i = 0; i < 4; i++) { g.rotate(Math.PI / 2); g.beginPath(); g.moveTo(-w, 0); g.lineTo(0, -l); g.lineTo(w, 0); g.fill(); }
+      g.restore();
+    }
+  });
+}
 const CHAPTER_THEME = {
   '1-1': ['#24597a', '#0b1d2e'], '1-2': ['#8a7a2a', '#221d08'], '1-3': ['#8a6a44', '#24190c'],
   '2-1': ['#4b3f8f', '#0e0b24'], 'EV-0': ['#8f3f6a', '#240b1a'],
@@ -97,11 +163,14 @@ class Unit {
     this.sprite.center.set(0.5, 0);
     this.g.add(this.sprite);
     this.applyTexture();
-    const shadow = new THREE.Mesh(new THREE.CircleGeometry(this.radius * 1.05, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(this.radius * 3, this.radius * 3), new THREE.MeshBasicMaterial({ map: getDotTex(), color: 0x000000, transparent: true, opacity: 0.6, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.02;
     this.g.add(shadow);
     const ringColor = this.team === 'ally' ? 0x4fc3ff : this.role === 'boss' ? 0xff2a6a : 0xff5a4f;
-    this.ring = new THREE.Mesh(new THREE.RingGeometry(this.radius * 0.95, this.radius * 1.15, 40), new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(this.radius * 0.95, this.radius * 1.15, 40, 1, 0, Math.PI * 1.7), new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
+    this.squash = 0; this.spawnT = 0.45;
+    if (this.role === 'elite') this.setAura('#ff5a4f', 0.45);
+    if (this.role === 'boss') this.setAura('#ff2a6a', 0.6);
     this.ring.rotation.x = -Math.PI / 2; this.ring.position.y = 0.04;
     this.g.add(this.ring);
     if (this.role !== 'boss') {
@@ -126,7 +195,8 @@ class Unit {
       this.mat.map = this.face.x < -0.1 && t.isImg ? t.flip : t.tex;
       this.mat.needsUpdate = true;
       const w = this.h * t.aspect;
-      this.sprite.scale.set(Math.min(w, this.h * 1.6), this.h, 1);
+      this.sw = Math.min(w, this.h * 1.6); this.sh = this.h;
+      this.sprite.scale.set(this.sw, this.sh, 1);
     };
     set();
     if (!t.isImg && imgPath(ch)) t.listeners.push(set);
@@ -200,6 +270,7 @@ class Unit {
     this.maxHp = this.form.maxHp; this.hp = Math.max(1, Math.round(this.maxHp * ratio));
     this.branchT = br.duration;
     this.applyTexture();
+    this.squash = 0.5;
     this.setAura(typeColor(this.form.types[0]), 0.75);
     this.b.onBranch(this, true);
     if (br.ex) {
@@ -216,6 +287,7 @@ class Unit {
     this.branchCd = this.branchCdMax = this.spec.branch.cooldown;
     this.applyTexture();
     if (this.spec.dream) this.setAura('#ffd34f', 0.5); else this.setAura('#ffffff', 0);
+    this.squash = 0.4;
     this.b.onBranch(this, false);
   }
   skills() {
@@ -260,42 +332,74 @@ export class Battle {
   // ===== 初期化 =====
   initThree() {
     const w = this.el.clientWidth, h = this.el.clientHeight;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.hi = this.settings.quality !== 'low';
+    this.renderer = new THREE.WebGLRenderer({ antialias: !this.hi, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.hi ? 1.75 : 1));
     this.renderer.setSize(w, h);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.el.appendChild(this.renderer.domElement);
     this.renderer.domElement.className = 'b-canvas';
     const theme = CHAPTER_THEME[`${this.stage.season}-${this.stage.chapter}`] || ['#3a4a6a', '#0c1020'];
+    this.theme = theme;
+    const accent = new THREE.Color(theme[0]).offsetHSL(0, 0.25, 0.3);
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(theme[1]);
-    this.scene.fog = new THREE.Fog(theme[1], 30, 70);
+    this.scene.background = new THREE.Color(theme[1]).multiplyScalar(0.6);
+    this.scene.fog = new THREE.Fog(this.scene.background, 28, 62);
     this.camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 200);
     this.camOff = new THREE.Vector3(0, 15, 12);
     this.camPos = new THREE.Vector3(0, 15, 18);
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.1));
     const dl = new THREE.DirectionalLight(0xffffff, 1.2); dl.position.set(8, 20, 10); this.scene.add(dl);
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(ARENA_R + 1, 72), new THREE.MeshStandardMaterial({ map: gridTex(theme[0]), roughness: 0.9 }));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(ARENA_R + 1, 72), new THREE.MeshStandardMaterial({ map: gridTex(theme[0]), roughness: 0.85, metalness: 0.1 }));
     floor.rotation.x = -Math.PI / 2; this.scene.add(floor);
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), new THREE.MeshStandardMaterial({ color: new THREE.Color(theme[1]).multiplyScalar(1.6), roughness: 1 }));
+    // 床の魔法陣（ゆっくり回転・発光）
+    this.rune = new THREE.Mesh(new THREE.PlaneGeometry(ARENA_R * 1.7, ARENA_R * 1.7), new THREE.MeshBasicMaterial({ map: getRuneTex(), color: accent.clone().multiplyScalar(0.55), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.rune.rotation.x = -Math.PI / 2; this.rune.position.y = 0.03; this.scene.add(this.rune);
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), new THREE.MeshStandardMaterial({ color: new THREE.Color(theme[1]).multiplyScalar(0.9), roughness: 1 }));
     outer.rotation.x = -Math.PI / 2; outer.position.y = -0.05; this.scene.add(outer);
-    const edge = new THREE.Mesh(new THREE.TorusGeometry(ARENA_R + 0.6, 0.12, 8, 96), new THREE.MeshBasicMaterial({ color: 0x9fe8ff }));
+    const edge = new THREE.Mesh(new THREE.TorusGeometry(ARENA_R + 0.6, 0.12, 8, 128), new THREE.MeshBasicMaterial({ color: hdr(0x9fe8ff, 1.8) }));
     edge.rotation.x = Math.PI / 2; edge.position.y = 0.1; this.scene.add(edge);
-    // 柱（軌跡の石柱）
+    // 光の結界
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(ARENA_R + 0.6, ARENA_R + 0.6, 2.2, 128, 1, true), new THREE.MeshBasicMaterial({ map: getFadeTex(), color: accent.clone().lerp(new THREE.Color(0x9fe8ff), 0.5).multiplyScalar(0.55), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    wall.position.y = 1.1; this.scene.add(wall);
+    // 柱（軌跡の石柱）と浮遊クリスタル
+    this.spinners = [];
     for (let i = 0; i < 12; i++) {
       const a = i / 12 * Math.PI * 2;
       const hgt = 2 + (i % 3) * 1.4;
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.8, hgt, 8), new THREE.MeshStandardMaterial({ color: 0x6a7088, roughness: 0.7 }));
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.85, hgt, 8), new THREE.MeshStandardMaterial({ color: 0x5a6078, roughness: 0.6, metalness: 0.2 }));
       p.position.set(Math.cos(a) * (ARENA_R + 3), hgt / 2, Math.sin(a) * (ARENA_R + 3));
-      const top = new THREE.Mesh(new THREE.OctahedronGeometry(0.45), new THREE.MeshBasicMaterial({ color: new THREE.Color(theme[0]).offsetHSL(0, 0.3, 0.35) }));
-      top.position.set(p.position.x, hgt + 0.7, p.position.z);
-      top.userData.spin = 0.5 + Math.random();
+      const top = new THREE.Mesh(new THREE.OctahedronGeometry(0.5), new THREE.MeshBasicMaterial({ color: accent.clone().multiplyScalar(2.2) }));
+      top.scale.y = 1.6;
+      top.position.set(p.position.x, hgt + 0.9, p.position.z);
+      top.userData.spin = 0.5 + Math.random(); top.userData.y0 = top.position.y; top.userData.ph = Math.random() * 6;
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: getDotTex(), color: accent, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.6 }));
+      halo.scale.set(3, 3, 1); top.add(halo);
       this.scene.add(p, top);
-      (this.spinners ||= []).push(top);
+      this.spinners.push(top);
+    }
+    // 漂う光の粒
+    const N = this.hi ? 160 : 60;
+    const ap = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) { const r = Math.sqrt(Math.random()) * (ARENA_R + 6), a = Math.random() * Math.PI * 2; ap[i * 3] = Math.cos(a) * r; ap[i * 3 + 1] = Math.random() * 9; ap[i * 3 + 2] = Math.sin(a) * r; }
+    const ag = new THREE.BufferGeometry(); ag.setAttribute('position', new THREE.BufferAttribute(ap, 3));
+    this.ambient = new THREE.Points(ag, new THREE.PointsMaterial({ color: accent.clone().lerp(new THREE.Color(0xffffff), 0.4).multiplyScalar(1.3), size: 0.22, map: getDotTex(), transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.scene.add(this.ambient);
+    // 操作キャラの目印
+    this.marker = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.5, 4), new THREE.MeshBasicMaterial({ color: hdr(0xffd34f, 1.6) }));
+    this.marker.rotation.x = Math.PI; this.scene.add(this.marker);
+    // ポストエフェクト（ブルーム）
+    if (this.hi) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.85, 0.55, 0.92);
+      this.composer.addPass(this.bloom);
+      this.composer.addPass(new OutputPass());
     }
     this.onResize = () => {
       const W = this.el.clientWidth, H = this.el.clientHeight;
       this.renderer.setSize(W, H); this.camera.aspect = W / H; this.camera.updateProjectionMatrix();
+      this.composer?.setSize(W, H);
       this.camOff.set(0, W / H < 1 ? 21 : 15, W / H < 1 ? 15 : 12);
     };
     window.addEventListener('resize', this.onResize);
@@ -304,10 +408,11 @@ export class Battle {
   initHUD() {
     const d = document.createElement('div');
     d.className = 'b-hud';
-    d.innerHTML = `
+    d.innerHTML = `<div class="b-vignette"></div>
+      <div class="b-combo"><b>0</b><span>HIT</span></div>
       <div class="b-top"><div class="b-stage">${esc(this.stage.name)}${this.hard ? ' <span class="hardtag">HARD</span>' : ''}</div>
         <div class="b-wave">WAVE 1/3</div><div class="b-time">0:00</div><button class="b-auto">AUTO</button><button class="b-pause" aria-label="ポーズ">II</button></div>
-      <div class="b-boss hidden"><div class="b-boss-name"></div><div class="b-boss-bar"><i></i><b></b></div></div>
+      <div class="b-boss hidden"><div class="b-boss-name"></div><div class="b-boss-bar"><s></s><i></i><b></b></div></div>
       <div class="b-party"></div>
       <div class="b-joy"><div class="b-joy-base"><div class="b-joy-knob"></div></div></div>
       <div class="b-btns">
@@ -370,6 +475,7 @@ export class Battle {
     if (this.leader === u) return;
     this.leader = u;
     this.updateSkillLabels();
+    SFX.play('tab');
     this.float(u.pos, '操作切替', '#9fe8ff', 1.2);
   }
   allies() { return this.units.filter((u) => u.team === 'ally' && !u.summoned); }
@@ -469,7 +575,7 @@ export class Battle {
     this.raf = requestAnimationFrame(this.loop);
     const real = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
-    if (this.paused) { this.renderer.render(this.scene, this.camera); return; }
+    if (this.paused) { if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera); return; }
     if (this.slowT > 0) { this.slowT -= real; if (this.slowT <= 0) this.timeScale = 1; }
     let dt = real * this.timeScale;
     if (this.freezeT > 0) { this.freezeT -= real; dt = 0; }
@@ -672,6 +778,18 @@ export class Battle {
     const m = new THREE.Mesh(geo, mat), f = new THREE.Mesh(fillGeo, fmat);
     const g = new THREE.Group(); g.add(m, f);
     m.rotation.x = f.rotation.x = -Math.PI / 2;
+    // 縁取り（発光）
+    let edgeGeo = null;
+    if (o.shape === 'circle') edgeGeo = new THREE.RingGeometry(o.r - 0.14, o.r, 64);
+    else if (o.shape === 'sector') edgeGeo = new THREE.RingGeometry(o.r - 0.14, o.r, 32, 1, -o.ang / 2, o.ang);
+    else { edgeGeo = new THREE.PlaneGeometry(o.w, 0.14); edgeGeo.translate(0, o.len, 0); }
+    const edge = new THREE.Mesh(edgeGeo, new THREE.MeshBasicMaterial({ color: hdr(color, 1.6), transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    edge.rotation.x = -Math.PI / 2; g.add(edge);
+    if (o.big) {
+      const rc = new THREE.Mesh(new THREE.PlaneGeometry(o.r * 2.1, o.r * 2.1), new THREE.MeshBasicMaterial({ map: getRuneTex(), color: hdr(color, 1.3), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      rc.rotation.x = -Math.PI / 2; rc.position.y = 0.02; g.add(rc); g.userData.rune = rc;
+      SFX.play('warn');
+    }
     g.position.set(center.x, 0.06, center.z);
     // 向き：ローカル+Y(平面)→ワールド向き
     const ang = Math.atan2(dir.x, -dir.z);
@@ -710,6 +828,8 @@ export class Battle {
       tl.t += dt;
       const k = Math.min(1, tl.t / tl.wind);
       if (tl.shape === 'rect') tl.fill.scale.set(1, k, 1); else tl.fill.scale.set(k, k, 1);
+      tl.fill.material.opacity = 0.3 + 0.15 * Math.sin(tl.t * 22);
+      if (tl.mesh.userData.rune) tl.mesh.userData.rune.rotation.z += dt * 2;
       if (!tl.at) { tl.center.copy(tl.owner.pos); tl.mesh.position.set(tl.center.x, 0.06, tl.center.z); }
       if (tl.t >= tl.wind) {
         this.removeTele(tl);
@@ -732,7 +852,7 @@ export class Battle {
         this.damage(u, e, tl.act);
       }
     }
-    if (tl.shape === 'circle') { this.fxRing(tl.center, col, 0.5, tl.r, 0.4); this.fxBurst(tl.center, col, tl.big ? 40 : 16, tl.r * 1.2, 0.6); if (tl.big) this.shake(0.5, 0.4); }
+    if (tl.shape === 'circle') { this.fxRing(tl.center, col, 0.5, tl.r, 0.4); this.fxBurst(tl.center, col, tl.big ? 40 : 16, tl.r * 1.2, 0.6); if (tl.big) { this.shake(0.5, 0.4); this.fxPillar(tl.center, col, tl.r * 0.6, 10, 0.6); SFX.play('boom'); } }
     else if (tl.shape === 'sector') this.fxSlash(u.pos, tl.dir, col, tl.r, tl.ang);
   }
   justDodge(u) {
@@ -740,6 +860,8 @@ export class Battle {
     u.jdT = this.time;
     u.gauge = Math.min(100, u.gauge + 15);
     this.float(u.pos, 'JUST回避！', '#7dfcff', 1.4);
+    SFX.play('just', 0.3);
+    this.fxRing(u.pos, '#7dfcff', 0.5, 4, 0.5);
     if (u.isLeader) { this.slow(0.3, 0.7); this.flash('rgba(120,240,255,0.25)'); }
   }
   // ===== 行動 =====
@@ -749,6 +871,7 @@ export class Battle {
     u.dashT = 0.2; u.dashV.copy(dir).normalize().multiplyScalar(22); u.dashAct = null;
     u.inv = Math.max(u.inv, 0.35);
     u.cds.dodge = 0.9 * (1 - (u.spec.extra?.dodge || 0));
+    if (u.isLeader) SFX.play('dodge');
     u.cancelWindup();
   }
   cdMul(u) { return (1 - (u.spec.extra?.cdr || 0)) * (1 - Math.min(0.25, u.stat('S') / 1200)); }
@@ -776,6 +899,8 @@ export class Battle {
       this.shoot(u, u.face.clone(), act, { speed: 22, r: step === 2 ? 0.42 : 0.3, color: col, life: 0.75 });
     }
     u.combo = (step + 1) % 3; u.comboT = 0.9;
+    u.squash = step === 2 ? 0.35 : 0.2;
+    if (u.team === 'ally') SFX.play(melee ? 'slash' : 'shoot', 0.07);
     u.cds.atk = u.atkInterval() + (step === 2 ? 0.18 : 0);
     // 列車ダメージ系の特性
     u.hitCount++;
@@ -791,6 +916,8 @@ export class Battle {
     if (!a || u.cds[key] > 0 || u.stun > 0 || u.windup) return;
     u.cds[key] = a.cd * this.cdMul(u);
     if (u.isLeader) this.skillName(u, a);
+    u.squash = 0.35;
+    if (u.team === 'ally') SFX.play('skill', 0.08);
     this.execAct(u, a);
   }
   execAct(u, a) {
@@ -817,7 +944,8 @@ export class Battle {
     const col = typeColor(a.type);
     const team = this.living(u.team);
     if (b.kind === 'heal') {
-      for (const x of b.party ? team : [u]) { const h = Math.round(x.maxHp * b.v); x.hp = Math.min(x.maxHp, x.hp + h); this.float(x.pos, '+' + h, '#6dff9a', 1); }
+      for (const x of b.party ? team : [u]) { const h = Math.round(x.maxHp * b.v); x.hp = Math.min(x.maxHp, x.hp + h); this.float(x.pos, '+' + h, '#6dff9a', 1, true, false, 'heal'); }
+      SFX.play('heal', 0.2);
     } else if (b.kind === 'shield') u.addBuff('shield', b.v, b.t);
     else if (b.kind === 'atk') u.addBuff('atk', b.v, b.t);
     else if (b.kind === 'field') for (const x of team) x.addBuff('field', b.v, b.t);
@@ -858,13 +986,18 @@ export class Battle {
       }
       if (a.drain) this.later(0.8, () => (u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.15)));
     };
-    if (u.isLeader) { this.cutin(u, a.name, a.owner ? '専用必殺技' : '必殺技', typeColor(a.type)); this.freezeT = 1.1; this.later(0.01, run); }
+    SFX.play('ult', 0.2);
+    u.squash = 0.5;
+    if (u.isLeader) {
+      this.cutin(u, a.name, a.owner ? '専用必殺技' : '必殺技', typeColor(a.type)); this.freezeT = 1.1; this.later(0.01, run);
+      const v = this.$('.b-vignette'); v.classList.add('ult'); clearTimeout(this.vigTO); this.vigTO = setTimeout(() => v.classList.remove('ult'), 1800);
+    }
     else { this.float(u.pos, a.name, typeColor(a.type), 1.6, false, true); run(); }
   }
   shoot(u, dir, act, o) {
     const geo = new THREE.SphereGeometry(o.r, 12, 10);
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: o.color }));
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: getDotTex(), color: o.color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: hdr(new THREE.Color(o.color).lerp(new THREE.Color(0xffffff), 0.5), 2.2) }));
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: getDotTex(), color: hdr(o.color, 1.3), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
     glow.scale.set(o.r * 5, o.r * 5, 1);
     m.add(glow);
     m.position.set(u.pos.x, 1.1, u.pos.z).addScaledVector(dir, u.radius + 0.3);
@@ -875,6 +1008,8 @@ export class Battle {
     for (const p of [...this.projs]) {
       p.life -= dt;
       p.m.position.addScaledVector(p.dir, p.speed * dt);
+      p.trailT = (p.trailT || 0) - dt;
+      if (p.trailT <= 0) { p.trailT = this.hi ? 0.025 : 0.06; this.fxDot(p.m.position, p.color, p.r * 3.2, 0.22); }
       let hit = null;
       for (const e of this.living(p.team === 'ally' ? 'enemy' : 'ally')) {
         const dx = e.pos.x - p.m.position.x, dz = e.pos.z - p.m.position.z;
@@ -924,10 +1059,14 @@ export class Battle {
       if (tmpV.lengthSq() > 0.001) tgt.pos.addScaledVector(tmpV.normalize(), act.normal ? 0.15 : 0.5);
       if (!act.normal && tgt.role === 'mob') tgt.cancelWindup();
     }
-    const col = tgt.team === 'ally' ? '#ff6b6b' : crit ? '#ffd34f' : '#ffffff';
-    this.float(tgt.pos, dmg, col, crit ? 1.35 : 1, true);
-    if (eff >= 2) this.float(tgt.pos, '弱点！', '#ffb347', 0.9);
-    else if (eff < 1) this.float(tgt.pos, eff <= BAL.IMMUNE_FLOOR ? 'ほぼ無効' : 'いまひとつ', '#9aa', 0.8);
+    const col = tgt.team === 'ally' ? '#ff6b6b' : crit ? '#ffd34f' : eff >= 2 ? '#ffcf7a' : '#ffffff';
+    const fcls = (crit ? ' crit' : '') + (eff >= 2 ? ' weak' : '') + (eff < 1 ? ' resist' : '');
+    this.float(tgt.pos, dmg, col, crit ? 1.2 : 1, true, false, fcls);
+    if (eff < 1 && eff <= BAL.IMMUNE_FLOOR && tgt.team === 'enemy') this.float(tgt.pos, 'ほぼ無効', '#9aa', 0.8);
+    this.fxHit(tgt, src.team === 'ally' ? typeColor(act.type) : '#ff6b6b', crit || !act.normal);
+    if (src.team === 'ally' || tgt.isLeader) SFX.play(crit ? 'crit' : 'hit', crit ? 0.06 : 0.045);
+    if (src.team === 'ally' && !src.summoned) this.addCombo();
+    if (crit && src.isLeader) this.shake(0.15, 0.1);
     // ゲージ
     const gb = 1 + (src.spec.extra?.gauge || 0);
     if (!act.ult) src.gauge = Math.min(100, src.gauge + (act.normal ? 2.2 : 4) * gb);
@@ -954,10 +1093,12 @@ export class Battle {
     if (!u.alive) return;
     u.alive = false; u.hp = 0;
     if (u.windup) this.removeTele(u.windup);
-    if (!silent) { this.fxBurst(u.pos, typeColor(u.form.types[0]), 30, 4, 0.8); this.fxRing(u.pos, '#ffffff', 0.3, 3, 0.4); }
+    if (!silent) { this.fxBurst(u.pos, typeColor(u.form.types[0]), 30, 4, 0.8); this.fxRing(u.pos, '#ffffff', 0.3, 3, 0.4); this.fxDot(new THREE.Vector3(u.pos.x, u.h * 0.5, u.pos.z), '#ffffff', u.h * 2.2, 0.35); }
+    if (u.team === 'enemy') SFX.play('kill', 0.05);
     const g = u.g;
     let t = 0;
-    this.fx.push({ life: 0.5, update: (f, dt) => { t += dt; g.scale.setScalar(Math.max(0.01, 1 - t * 2)); g.position.y = t * 2; }, end: () => u.dispose() });
+    u.mat.color.setRGB(3, 3, 3);
+    this.fx.push({ life: 0.55, update: (f, dt) => { t += dt; g.scale.set(Math.max(0.01, 1 - t * 1.4), 1 + t * 1.5, Math.max(0.01, 1 - t * 1.4)); g.position.y = t * 1.5; u.mat.opacity = Math.max(0, 1 - t * 1.9); }, end: () => u.dispose() });
     if (u.team === 'enemy') {
       this.kills++;
       if (u.role === 'boss') { this.slow(0.2, 1.2); this.shake(1, 0.6); }
@@ -999,8 +1140,13 @@ export class Battle {
         u.cds.atk = 1 + Math.random(); u.cds.s0 = 3 + Math.random() * 3; u.cds.ult = 8;
         this.units.push(u);
         startStat.forEach((s) => u.setStatus(s.s));
-        this.fxPillar(p, '#ff3366', 1, 8, 0.6);
-        if (e.role === 'boss') { this.boss = u; this.$('.b-boss').classList.remove('hidden'); this.$('.b-boss-name').innerHTML = `${esc(u.form.ch.name)} <small>Lv${e.L}・${u.form.types.join('／')}</small>`; this.announce(u, `BOSS ${u.form.ch.name}`); }
+        this.fxPillar(p, '#ff3366', 1, 8, 0.6); this.fxRing(p, '#ff3366', 0.3, 2.5, 0.5);
+        if (e.role === 'boss') {
+          this.boss = u; this.$('.b-boss').classList.remove('hidden'); this.$('.b-boss-name').innerHTML = `${esc(u.form.ch.name)} <small>Lv${e.L}・${u.form.types.join('／')}</small>`;
+          this.banner('WARNING', `BOSS ${esc(u.form.ch.name)} 出現`, 1800, 'boss');
+          SFX.play('bossWarn'); this.shake(0.6, 0.6);
+          this.fxPillar(p, '#ff2a6a', 2.4, 22, 1.2); this.fxRing(p, '#ff2a6a', 1, 10, 0.8);
+        }
       });
     });
     this.spawning = 0.15 * list.length + 0.2;
@@ -1020,7 +1166,8 @@ export class Battle {
     const stars = win ? 1 + (this.koAllies === 0 ? 1 : 0) + (this.time < 150 ? 1 : 0) : 0;
     this.banner(win ? 'STAGE CLEAR' : retire ? 'RETIRE' : 'DEFEAT', win ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : '', 2000, win ? 'win' : 'lose');
     if (win) this.slow(0.3, 1.2);
-    setTimeout(() => this.onEnd({ win, stars, time: this.time, kills: this.kills, branch: this.branchUses, ult: this.ultUses }), 2200);
+    SFX.play(win ? 'win' : 'lose');
+    setTimeout(() => this.onEnd({ win, stars, time: this.time, kills: this.kills, branch: this.branchUses, ult: this.ultUses, combo: this.maxCombo || 0 }), 2200);
   }
   onBranch(u, on) {
     const col = typeColor(u.form.types[0]);
@@ -1030,6 +1177,8 @@ export class Battle {
       this.fxBurst(u.pos, col, 70, 6, 1.2);
       this.fxRing(u.pos, '#ffffff', 0.5, 8, 0.7);
       this.shake(0.5, 0.4);
+      this.fxCircle(u, col);
+      SFX.play('branch', 0.3);
       if (u.isLeader) { this.cutin(u, u.form.ch.name, '世界線分岐', col, true); this.freezeT = 1.2; }
       else this.float(u.pos, `世界線分岐：${u.form.ch.name}`, col, 1.6, false, true);
     } else {
@@ -1041,21 +1190,63 @@ export class Battle {
   // ===== 演出 =====
   fxAdd(obj, life, update) { this.scene.add(obj); this.fx.push({ obj, life, t: 0, update }); }
   fxRing(c, color, r0, r1, life) {
-    const m = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    const m = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), new THREE.MeshBasicMaterial({ color: hdr(color, 1.8), transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
     m.rotation.x = -Math.PI / 2; m.position.set(c.x, 0.12, c.z);
     this.fxAdd(m, life, (f) => { const k = f.t / life; const r = r0 + (r1 - r0) * Math.sqrt(k); m.scale.set(r, r, 1); m.material.opacity = 1 - k; });
   }
   fxSlash(c, dir, color, r, ang) {
-    const g = new THREE.RingGeometry(r * 0.55, r, 32, 1, -ang / 2, ang);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
-    m.rotation.x = -Math.PI / 2;
-    const holder = new THREE.Group(); holder.add(m);
+    const m = new THREE.Mesh(new THREE.RingGeometry(r * 0.5, r, 32, 1, -ang / 2, ang), new THREE.MeshBasicMaterial({ color: hdr(color, 1.5), transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    const core = new THREE.Mesh(new THREE.RingGeometry(r * 0.86, r, 32, 1, -ang / 2, ang), new THREE.MeshBasicMaterial({ color: hdr(0xffffff, 2.2), transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    m.rotation.x = core.rotation.x = -Math.PI / 2; core.position.y = 0.02;
+    const holder = new THREE.Group(); holder.add(m, core);
     holder.position.set(c.x, 0.9, c.z);
     holder.rotation.y = -Math.atan2(dir.x, -dir.z) + Math.PI / 2;
-    this.fxAdd(holder, 0.18, (f) => { m.material.opacity = 1 - f.t / 0.18; holder.scale.setScalar(0.8 + f.t * 2); });
+    holder.rotation.z = (Math.random() - 0.5) * 0.5;
+    const L = 0.22;
+    this.fxAdd(holder, L, (f) => { const k = f.t / L; m.material.opacity = 0.9 * (1 - k); core.material.opacity = 1 - k * 1.3; holder.scale.setScalar(0.75 + k * 0.5); holder.rotation.y += 0.02; });
+  }
+  fxDot(c, color, size, life) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: getDotTex(), color: hdr(color, 1.6), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    s.position.copy(c); s.scale.set(size, size, 1);
+    this.fxAdd(s, life, (f) => { const k = f.t / life; s.material.opacity = 1 - k; s.scale.setScalar(size * (1 - k * 0.6)); });
+  }
+  fxHit(tgt, color, strong) {
+    if (this.fx.length > 220) return;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: getStarTex(), color: hdr(new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.5), strong ? 2.6 : 1.8), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    s.material.rotation = Math.random() * Math.PI;
+    s.position.set(tgt.pos.x + (Math.random() - 0.5) * 0.5, tgt.h * (0.35 + Math.random() * 0.3), tgt.pos.z + 0.3);
+    const sz = (strong ? 2.6 : 1.6) * (tgt.role === 'boss' ? 1.4 : 1);
+    const L = 0.16;
+    this.fxAdd(s, L, (f) => { const k = f.t / L; s.scale.setScalar(sz * (0.4 + k * 0.8)); s.material.opacity = 1 - k; });
+    if (strong) this.fxBurst(tgt.pos, color, 8, 3, 0.35);
+  }
+  fxCircle(u, color) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.MeshBasicMaterial({ map: getRuneTex(), color: hdr(color, 2), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    m.rotation.x = -Math.PI / 2; m.position.set(u.pos.x, 0.08, u.pos.z);
+    const L = 1.6;
+    this.fxAdd(m, L, (f, dt) => { const k = f.t / L; m.position.set(u.pos.x, 0.08, u.pos.z); m.rotation.z += dt * 3; m.scale.setScalar(Math.min(1, k * 5) * (1 + k * 0.3)); m.material.opacity = k < 0.7 ? 1 : (1 - k) / 0.3; });
+    // 立ち上る光
+    const n = this.hi ? 40 : 16;
+    for (let i = 0; i < n; i++) this.later(i * 0.02, () => { const a = Math.random() * Math.PI * 2, r = Math.random() * 2.6; this.fxRise(new THREE.Vector3(u.pos.x + Math.cos(a) * r, 0.2, u.pos.z + Math.sin(a) * r), color); });
+  }
+  fxRise(p, color) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: getDotTex(), color: hdr(color, 2), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    s.position.copy(p); s.scale.set(0.35, 0.9, 1);
+    const L = 0.8 + Math.random() * 0.4, v = 4 + Math.random() * 4;
+    this.fxAdd(s, L, (f, dt) => { s.position.y += v * dt; s.material.opacity = 1 - f.t / L; });
+  }
+  addCombo() {
+    this.comboN = (this.comboT > 0 ? this.comboN : 0) + 1;
+    this.comboT = 2.2;
+    this.maxCombo = Math.max(this.maxCombo || 0, this.comboN);
+    if (this.comboN >= 3) {
+      const c = this.$('.b-combo');
+      c.querySelector('b').textContent = this.comboN;
+      c.classList.add('on'); c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop');
+    }
   }
   fxPillar(c, color, r, h, life) {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.3, h, 24, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.3, h, 24, 1, true), new THREE.MeshBasicMaterial({ map: getFadeTex(), color: hdr(color, 1.8), transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
     m.position.set(c.x, h / 2, c.z);
     this.fxAdd(m, life, (f) => { const k = f.t / life; m.material.opacity = 0.8 * (1 - k); m.scale.set(1 - k * 0.6, 1, 1 - k * 0.6); });
   }
@@ -1067,7 +1258,7 @@ export class Battle {
       vel.push(Math.cos(a) * s, 1 + Math.random() * spd * 0.8, Math.sin(a) * s);
     }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color, size: 0.45, map: getDotTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: hdr(color, 1.8), size: 0.45, map: getDotTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     this.fxAdd(pts, life, (f, dt) => {
       const p = geo.attributes.position.array;
       for (let i = 0; i < n; i++) { p[i * 3] += vel[i * 3] * dt; p[i * 3 + 1] += vel[i * 3 + 1] * dt; p[i * 3 + 2] += vel[i * 3 + 2] * dt; vel[i * 3 + 1] -= 9 * dt; }
@@ -1091,12 +1282,17 @@ export class Battle {
         this.fx = this.fx.filter((x) => x !== f);
       }
     }
-    for (const s of this.spinners) s.rotation.y += s.userData.spin * real;
+    const now = performance.now() / 1000;
+    for (const s of this.spinners) { s.rotation.y += s.userData.spin * real; s.position.y = s.userData.y0 + Math.sin(now * 1.5 + s.userData.ph) * 0.25; }
+    this.rune.rotation.z += real * 0.04;
+    const ap = this.ambient.geometry.attributes.position.array;
+    for (let i = 1; i < ap.length; i += 3) { ap[i] += real * 0.6; if (ap[i] > 9) ap[i] = 0; }
+    this.ambient.geometry.attributes.position.needsUpdate = true;
   }
-  float(pos, text, color, scale = 1, isNum = false, big = false) {
+  float(pos, text, color, scale = 1, isNum = false, big = false, cls = '') {
     if (this.floats.length > 70) this.floats.shift().el.remove();
     const el = document.createElement('div');
-    el.className = 'fl' + (isNum ? ' num' : '') + (big ? ' big' : '');
+    el.className = 'fl' + (isNum ? ' num' : '') + (big ? ' big' : '') + (cls ? ' ' + cls.trim() : '');
     el.textContent = text; el.style.color = color; el.style.setProperty('--s', scale);
     this.floatBox.appendChild(el);
     this.floats.push({ el, p: new THREE.Vector3(pos.x + (Math.random() - 0.5) * 0.8, 2.6, pos.z), t: 0, life: big ? 1.6 : 0.9 });
@@ -1143,6 +1339,15 @@ export class Battle {
       u.g.position.set(u.pos.x, 0, u.pos.z);
       const bob = u.moving ? Math.abs(Math.sin(now * 12)) * 0.12 : Math.sin(now * 2 + u.pos.x) * 0.03;
       u.sprite.position.y = bob + (u.dashT > 0 ? 0.2 : 0);
+      // 伸び縮み・登場・傾き
+      u.squash = Math.max(0, (u.squash || 0) - real * 2.2);
+      const sq = Math.sin(Math.min(1, u.squash * 3) * Math.PI) * u.squash;
+      let sp = 1;
+      if (u.spawnT > 0) { u.spawnT -= real; sp = Math.max(0.01, easeOutBack(clamp(1 - u.spawnT / 0.45, 0, 1))); }
+      const breathe = u.moving ? 0 : Math.sin(now * 3 + u.pos.z) * 0.015;
+      u.sprite.scale.set((u.sw || u.h) * (1 + sq * 0.25 - breathe) * sp, (u.sh || u.h) * (1 - sq * 0.18 + breathe) * sp, 1);
+      const lean = clamp(-u.vel.x * 0.018, -0.12, 0.12);
+      u.mat.rotation += (lean - u.mat.rotation) * Math.min(1, real * 10);
       if (u.tex.isImg) { const want = u.face.x < -0.1 ? u.tex.flip : u.face.x > 0.1 ? u.tex.tex : u.mat.map; if (want !== u.mat.map) { u.mat.map = want; u.mat.needsUpdate = true; } }
       const st = u.statuses;
       if (u.flash > 0) u.mat.color.setRGB(1, 0.45, 0.45);
@@ -1151,12 +1356,19 @@ export class Battle {
       else if (st.burn) u.mat.color.set('#ffb08a');
       else if (st.poison || st.curse) u.mat.color.set('#d6a6ff');
       else if (st.para) u.mat.color.set('#fff19a');
+      else if (u.formKey === 'branch') { const k = 1 + Math.max(0, Math.sin(now * 6)) * 0.12; u.mat.color.setRGB(k, k, k); }
       else u.mat.color.setRGB(1, 1, 1);
       u.glow.material.opacity = (u.auraOp || 0) * (0.75 + Math.sin(now * 5) * 0.25);
-      u.ring.material.color.set(u.team === 'ally' ? (u.isLeader ? 0xffd34f : u.summoned ? 0xaaffcc : 0x4fc3ff) : u.role === 'boss' ? 0xff2a6a : 0xff5a4f);
+      u.ring.material.color.set(u.team === 'ally' ? (u.isLeader ? 0xffd34f : u.summoned ? 0xaaffcc : 0x4fc3ff) : u.role === 'boss' ? 0xff2a6a : 0xff5a4f).multiplyScalar(u.isLeader || u.role === 'boss' ? 1.6 : 1.2);
       u.ring.rotation.z += real * (u.formKey === 'branch' ? 3 : 0.5);
       if (u.hpFill) { const k = Math.max(0, u.hp / u.maxHp); u.hpFill.scale.x = u.hpW * k; }
     }
+    // 操作キャラの目印
+    const LD = this.leader;
+    this.marker.visible = !!(LD && LD.alive && !this.over);
+    if (this.marker.visible) { this.marker.position.set(LD.pos.x, LD.h + 0.9 + Math.sin(now * 5) * 0.15, LD.pos.z); this.marker.rotation.y += real * 3; }
+    // コンボ
+    if (this.comboT > 0) { this.comboT -= real; if (this.comboT <= 0) this.$('.b-combo').classList.remove('on'); }
     // 数字
     const W = this.el.clientWidth, H = this.el.clientHeight;
     for (const f of [...this.floats]) {
@@ -1166,7 +1378,7 @@ export class Battle {
       f.el.style.transform = `translate(${(tmpV.x * 0.5 + 0.5) * W}px,${(-tmpV.y * 0.5 + 0.5) * H}px) translate(-50%,-50%) scale(var(--s))`;
       f.el.style.opacity = String(1 - Math.max(0, (f.t - f.life * 0.6) / (f.life * 0.4)));
     }
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
     this.updateHUD();
   }
   updateHUD() {
@@ -1175,6 +1387,7 @@ export class Battle {
     if (this.boss) {
       const k = Math.max(0, this.boss.hp / this.boss.maxHp);
       this.$('.b-boss-bar i').style.width = (k * 100) + '%';
+      this.$('.b-boss-bar s').style.width = (k * 100) + '%';
       this.$('.b-boss-bar b').textContent = `${Math.max(0, Math.ceil(this.boss.hp)).toLocaleString()} / ${this.boss.maxHp.toLocaleString()}`;
       if (!this.boss.alive) this.$('.b-boss').classList.add('hidden');
     }
@@ -1192,6 +1405,7 @@ export class Battle {
     });
     const u = this.leader;
     if (!u) return;
+    this.$('.b-vignette').classList.toggle('danger', u.alive && u.hp / u.maxHp < 0.3 && !this.over);
     const sk = u.skills();
     ['s0', 's1', 's2'].forEach((k, i) => {
       const b = this.$('.bt-' + k);
@@ -1199,6 +1413,9 @@ export class Battle {
       const p = a ? Math.max(0, u.cds[k]) / (a.cd * this.cdMul(u)) : 0;
       b.style.setProperty('--p', p);
       b.querySelector('.cd').textContent = a && u.cds[k] > 0 ? Math.ceil(u.cds[k]) : '';
+      const ready = !(a && u.cds[k] > 0);
+      if (ready && b.dataset.cd === '1' && a) { b.classList.remove('flashready'); void b.offsetWidth; b.classList.add('flashready'); }
+      b.dataset.cd = ready ? '0' : '1';
     });
     const ub = this.$('.bt-ult');
     ub.style.setProperty('--p', 1 - u.gauge / 100);
@@ -1225,7 +1442,8 @@ export class Battle {
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('keyup', this.onKey);
     window.removeEventListener('pointerup', this.onMouse);
-    clearTimeout(this.bannerTO); clearTimeout(this.cutTO);
+    clearTimeout(this.bannerTO); clearTimeout(this.cutTO); clearTimeout(this.vigTO);
+    this.composer?.dispose?.();
     this.renderer.dispose();
     this.renderer.forceContextLoss?.();
     this.el.innerHTML = '';

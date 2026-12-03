@@ -37,7 +37,16 @@ export function load() {
   const f = { gems: 0, coins: 0, gpt: 0, mats: {}, chars: {}, cards: {}, nextUid: 1, party: [...STARTERS], stages: {}, counters: {}, claimed: {}, daily: { date: todayStr(), counters: {}, claimed: {} }, settings: { sfx: true, hints: true } };
   for (const k in f) if (S[k] == null) S[k] = f[k];
   for (const k of Object.keys(MAT_NAMES)) S.mats[k] ??= 0;
-  for (const id of Object.keys(S.chars)) if (!CHARS[id]) delete S.chars[id];
+  for (const id of Object.keys(S.chars)) {
+    if (!CHARS[id]) { delete S.chars[id]; continue; }
+    // 分岐後キャラは単体で使えなくなったので、分岐カードに変換
+    if (!PLAYABLE.includes(id)) {
+      for (const c of Object.values(S.chars)) for (const k in c.slots) if (c.slots[k] != null && !S.cards[c.slots[k]]) c.slots[k] = null;
+      delete S.chars[id];
+      if (CARDS['br:' + id]) addCard('br:' + id);
+    }
+  }
+  for (const c of Object.values(S.chars)) for (const k in c.slots) if (c.slots[k] != null && !S.cards[c.slots[k]]) c.slots[k] = null;
   for (const u of Object.keys(S.cards)) if (!CARDS[S.cards[u].cid]) delete S.cards[u];
   S.party = S.party.filter((id) => S.chars[id]);
   if (S.daily.date !== todayStr()) S.daily = { date: todayStr(), counters: {}, claimed: {} };
@@ -164,7 +173,7 @@ export function pickupFamily() {
   return fams[week % fams.length];
 }
 export const GACHA = {
-  char: { name: 'キャラ召喚', cost1: 300, cost10: 2700, pt: 3, desc: 'キャラクターを召喚。ランク10以上は★レア（約5%）。重複は育成素材に変換。' },
+  char: { name: 'キャラ召喚', cost1: 300, cost10: 2700, pt: 3, desc: `全${PLAYABLE.length}キャラから召喚。★3(ランク10以上) 3%／★2(ランク7〜9) 17%。10連は★2以上1体確定。重複は育成素材に。` },
   card: { name: 'カード召喚', cost1: 100, cost10: 900, pt: 1, desc: '技・必殺技・効果・世界線分岐カード。SSR 3.5% / UR 0.5%。10連はSR以上1枚確定。' },
   limited: { name: '期間限定：世界線ピックアップ', cost1: 150, cost10: 1350, pt: 2, desc: '今週のピックアップ系統の分岐カードが出やすい！SSR 7% / UR 1%。' },
 };
@@ -185,11 +194,15 @@ function rollCard(kind, floor) {
   const r = rollRarity([['UR', 0.5], ['SSR', 3.5], ['SR', 11], ['R', 30], ['N', 55]], floor);
   return pick(byRarity[r]).id;
 }
-function rollChar() {
-  const w = PLAYABLE.map((id) => { const r = CHARS[id].rank; return r >= 11 ? 0.5 : r >= 10 ? 1.0 : r >= 6 ? 4 : 6; });
-  let x = Math.random() * w.reduce((a, b) => a + b, 0);
-  for (let i = 0; i < w.length; i++) if ((x -= w[i]) < 0) return PLAYABLE[i];
-  return PLAYABLE[0];
+// キャラのレア度：ランク10以上=★★★(3%)／7〜9=★★(17%)／それ以外=★(80%)
+export const charTier = (id) => (CHARS[id].rank >= 10 ? 3 : CHARS[id].rank >= 7 ? 2 : 1);
+const tierPool = { 1: [], 2: [], 3: [] };
+PLAYABLE.forEach((id) => tierPool[charTier(id)].push(id));
+function rollChar(floor = 1) {
+  const x = Math.random() * 100;
+  let t = x < 3 ? 3 : x < 20 ? 2 : 1;
+  t = Math.max(t, floor);
+  return pick(tierPool[t]);
 }
 export function pull(kind, n) {
   const g = GACHA[kind];
@@ -200,7 +213,7 @@ export function pull(kind, n) {
   const res = [];
   for (let i = 0; i < n; i++) {
     if (kind === 'char') {
-      const id = rollChar();
+      const id = rollChar(n === 10 && i === 9 ? 2 : 1);
       res.push({ type: 'char', id, ...addChar(id) });
     } else {
       const cid = rollCard(kind, n === 10 && i === 9 ? 'SR' : null);
@@ -254,7 +267,7 @@ export const MISSIONS = [
   ...[10, 50, 100].map((g, i) => M('gacha' + g, `ガチャを${g}回引く`, 'gacha', g, [{ gems: 200 }, { gems: 500 }, { gems: 1000 }][i])),
   ...[5, 10, 20, 40].map((g, i) => M('own' + g, `キャラを${g}体集める`, 'ownChars', g, [{ gems: 200 }, { gems: 400 }, { gems: 800, crystal: 2 }, { gems: 2000, crystal: 5 }][i])),
   M('noKO', 'ノーダメージKOでボスを倒す(★3クリア)', 'star3', 1, { gems: 300 }),
-  M('dream', '夢特性を解放する', 'dream', 1, { gems: 1000, card: 'bx:0345' }),
+  M('dream', '夢特性を解放する', 'dream', 1, { gems: 1000, card: 'bx:3152' }),
 ];
 export function missionProgress(m) {
   if (m.key === 'ownChars') return Object.keys(S.chars).length;
