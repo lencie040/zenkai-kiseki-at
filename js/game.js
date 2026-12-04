@@ -19,6 +19,11 @@ export const BAL = {
   IMMUNE_FLOOR: 0.25,          // 相性「無効」でも最低これだけは通る（詰み防止）
   BRANCH_DURATION: 20, BRANCH_EVO_TIME: 8, BRANCH_EVO_CD: 6, BRANCH_COOLDOWN: 45, BRANCH_FIRST_READY: 6,
   LV_CAP_BASE: 20, LV_MAX: 100,
+  TIME_LIMIT: 240,             // 制限時間（秒）。過ぎると敗北
+  // 敵の強さ：難しさ（0〜1.3、ステージのLv・底上げ・HARDから計算）に応じて
+  ENEMY_DMG_UP: 0.7,           // 与ダメージ +70%（難しさ1のとき）
+  ENEMY_WIND_CUT: 0.38,        // 予兆の時間 -38%
+  ENEMY_CD_CUT: 0.3,           // 攻撃の間隔 -30%
 };
 
 export function typeMult(atkType, defTypes) {

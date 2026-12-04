@@ -33,6 +33,7 @@ function netDe(v, b) {
   return v;
 }
 const tmpV = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
 const screenUp = new THREE.Vector3();
 // 1を超える色はブルーム（発光）の対象になる
 const hdr = (c, k = 2) => new THREE.Color(c).multiplyScalar(k);
@@ -288,7 +289,8 @@ class Unit {
     if (s === 'freeze' || s === 'flinch') { this.stun = Math.max(this.stun, dur); this.cancelWindup(); }
   }
   cancelWindup() {
-    if (this.windup && this.role !== 'boss') { this.b.removeTele(this.windup.tele); this.windup = null; }
+    // ひるむと、構えていた攻撃（扇状に撃つ分もまとめて）が中断される
+    if (this.windup && this.role !== 'boss') { for (const tl of this.b.teles.filter((x) => x.owner === this && !x.at)) this.b.removeTele(tl); this.windup = null; }
   }
   get isLeader() { return this.b.leader === this; }
   // 世界線分岐
@@ -366,6 +368,9 @@ export class Battle {
     // 協力プレイ：net = { role: 'host'|'guest', me, owners[], names[], send(msg) }
     this.net = net || null; this.isHost = net?.role === 'host'; this.isGuest = net?.role === 'guest';
     this.uidSeq = 0; this.unitById = new Map(); this.evq = []; this.emitDepth = 0;
+    // 難しさ：序盤はほぼ0、第一界の最後で約0.7、第二界の最後で約1.2（HARDは+0.15）
+    this.diff = clamp(clamp((waves.lv || 1) / 100, 0, 1) * 0.7 + Math.min(1, (waves.boost || 0) / 1.8) * 0.5 + (waves.hard ? 0.15 : 0), 0, 1.3);
+    this.timeLimit = BAL.TIME_LIMIT;
     this.settings = settings || {};
     this.units = []; this.projs = []; this.fx = []; this.teles = []; this.timers = []; this.floats = [];
     this.wave = -1; this.time = 0; this.kills = 0; this.branchUses = 0; this.ultUses = 0; this.koAllies = 0;
@@ -383,7 +388,8 @@ export class Battle {
     this.leader = (net && this.allies().find((u) => u.owner === net.me)) || this.allies()[0];
     this.buildPartyHUD();
     this.bindInput();
-    this.startInfo = [`${esc(stage.name)}`, this.hard ? '高難易度' : `推奨Lv ${waves.lv}`];
+    const tl = `${Math.floor(this.timeLimit / 60)}:${String(this.timeLimit % 60).padStart(2, '0')}`;
+    this.startInfo = [`${esc(stage.name)}`, `${this.hard ? '高難易度' : `推奨Lv ${waves.lv}`} ・ 制限時間 ${tl}`];
     if (this.isHost) {
       this.wrapForNet();
       this.waitReady = new Set(net.owners.filter((p) => p && p !== net.me));
@@ -982,7 +988,7 @@ export class Battle {
       if (tl.owner.team === u.team || u.dodgedArea.has(tl)) continue;
       if (this.inArea(u.pos, tl, u.radius)) {
         u.dodgedArea.add(tl);
-        if (u.cds.dodge <= 0 && Math.random() < 0.55) {
+        if (u.cds.dodge <= 0 && Math.random() < 0.55 + 0.2 * Math.min(1, this.diff)) {
           const away = tmpV.subVectors(u.pos, tl.center).setY(0);
           if (away.lengthSq() < 0.01) away.set(Math.random() - 0.5, 0, Math.random() - 0.5);
           this.dodge(u, away.normalize().clone());
@@ -1023,10 +1029,12 @@ export class Battle {
     if (!t) { u.vel.set(0, 0, 0); return; }
     const d = t.pos.distanceTo(u.pos) - t.radius - u.radius;
     const melee = u.form.style === 'melee';
-    const enr = u.role === 'boss' && u.hp / u.maxHp < 0.5 ? 0.7 : 1;
+    const D = Math.min(1, this.diff);
+    // 体力が減った強敵は攻撃の間隔が短くなる（難しいステージほど早くから）
+    const enr = (u.role !== 'mob' && u.hp / u.maxHp < 0.5 + 0.15 * D ? 0.7 : 1) * (1 - BAL.ENEMY_CD_CUT * D);
     if (u.role === 'boss' && u.cds.ult <= 0 && d < 16) { this.enemyAttack(u, t, 'ult'); u.cds.ult = 16 * enr; return; }
     if (u.cds.s0 <= 0 && d < 9) {
-      if (u.role === 'mob' && Math.random() < 0.5) u.cds.s0 = 4 + Math.random() * 4;
+      if (u.role === 'mob' && Math.random() < 0.5 - 0.3 * D) u.cds.s0 = 4 + Math.random() * 4;
       else { this.enemyAttack(u, t, 'skill'); u.cds.s0 = (u.role === 'boss' ? 6 : 9) * enr + Math.random() * 3; return; }
     }
     const range = melee ? 1.4 : 8;
@@ -1042,35 +1050,79 @@ export class Battle {
     const melee = u.form.style === 'melee';
     const cat = melee ? '物理' : '特殊';
     const type = u.form.types[0];
-    const boss = u.role === 'boss';
+    const boss = u.role === 'boss', strong = u.role !== 'mob';
+    const D = Math.min(1, this.diff);
+    const wf = 1 - BAL.ENEMY_WIND_CUT * D; // 予兆の時間（難しいほど短い）
+    // 難しいステージでは、相手の動きを先読みした位置を狙う
+    const lead = (tgt, w) => tgt.pos.clone().addScaledVector(tgt.vel, D >= 0.55 ? w * 0.6 : 0).setY(0);
+    const fan = (n, spread, o) => { for (let i = 0; i < n; i++) { const ang = (i - (n - 1) / 2) * spread; this.tele(u, { ...o, dir: u.face.clone().applyAxisAngle(UP, ang) }); } };
+    const alive = () => u.alive && u.stun <= 0;
     if (kind === 'normal') {
       const act = { name: '攻撃', power: boss ? 55 : 42, cat, type };
-      if (melee) this.tele(u, { shape: 'sector', r: boss ? 4 : 2.6, ang: Math.PI * 0.6, wind: boss ? 0.7 : 0.6, act });
-      else this.tele(u, { shape: 'rect', len: 10, w: 1.2, wind: 0.6, act, proj: true });
+      if (melee) {
+        this.tele(u, { shape: 'sector', r: boss ? 4 : 2.6, ang: Math.PI * 0.6, wind: (boss ? 0.7 : 0.6) * wf, act });
+        // 強敵の追撃：振り抜いたあと、より広い範囲をもう一度
+        if (strong && D >= 0.45) this.later((boss ? 0.7 : 0.6) * wf + 0.22, () => { if (alive()) { this.faceTo(u, t); this.tele(u, { shape: 'sector', r: (boss ? 4 : 2.6) * 1.25, ang: Math.PI * 0.95, wind: 0.5 * wf, act: { ...act, power: act.power * 1.2 } }); } });
+      } else {
+        const o = { shape: 'rect', len: 10, w: 1.2, wind: 0.6 * wf, act, proj: true };
+        if (D >= 0.3) fan(D >= 0.75 || boss ? 5 : 3, 0.32, o); else this.tele(u, o);
+      }
       return;
     }
     if (kind === 'skill') {
       const a = u.form.innate;
       const act = { ...a, power: a.power * (boss ? 0.8 : 0.65) };
-      if (a.shape === 'buff') { this.applyBuff(u, a); return; }
-      if (a.shape === 'nova') this.tele(u, { shape: 'circle', r: boss ? 6 : 4.5, wind: 0.95, act, name: a.name });
-      else if (a.shape === 'dash') this.tele(u, { shape: 'rect', len: 8, w: u.radius * 2 + 0.6, wind: 0.85, act, dash: true, name: a.name });
-      else this.tele(u, { shape: 'rect', len: 13, w: 1.8, wind: 0.8, act, proj: true, name: a.name });
+      if (a.shape === 'buff') { this.applyBuff(u, a); if (D < 0.5) return; }
+      if (a.shape === 'nova' || (a.shape === 'buff' && D >= 0.5)) {
+        const r = boss ? 6 : 4.5;
+        this.tele(u, { shape: 'circle', r, wind: 0.95 * wf, act, name: a.name });
+        // 二段目：外側の輪。内側に入り直すか、もっと外へ逃げる
+        if (D >= 0.5) this.later(0.95 * wf + 0.15, () => { if (alive()) this.tele(u, { shape: 'ring', r0: r, r: r * 2, wind: 0.6 * wf, act, name: '' }); });
+      } else if (a.shape === 'dash') {
+        this.tele(u, { shape: 'rect', len: 8, w: u.radius * 2 + 0.6, wind: 0.85 * wf, act, dash: true, name: a.name });
+        // 折り返しの二度目の突進
+        if (D >= 0.6) this.later(0.85 * wf + 0.45, () => { if (alive()) { const tt = this.nearest(u, 'ally'); if (tt) this.faceTo(u, tt); this.tele(u, { shape: 'rect', len: 9, w: u.radius * 2 + 0.6, wind: 0.55 * wf, act, dash: true, name: '' }); } });
+      } else {
+        const o = { shape: 'rect', len: 13, w: 1.8, wind: 0.8 * wf, act, proj: true, name: a.name };
+        if (D >= 0.4) fan(3, 0.28, o); else this.tele(u, o);
+      }
+      // 強敵：相手の足元にも落とす
+      if (strong && D >= 0.4) this.tele(u, { shape: 'circle', r: 2.4, wind: 1.0 * wf, act: { ...act, power: act.power * 0.7 }, at: lead(t, 1.0 * wf), name: '' });
       return;
     }
     // ボス必殺
     const a = u.form.ult;
     const act = { ...a, power: a.power * 0.45 };
     this.announce(u, a.name);
-    this.tele(u, { shape: 'circle', r: 7, wind: 1.5, act, at: t.pos.clone(), name: a.name, big: true });
-    this.tele(u, { shape: 'circle', r: 4.5, wind: 1.5, act, name: '' });
+    const pat = D < 0.7 ? 0 : Math.floor(Math.random() * 3);
+    if (pat === 1) {
+      // 十字：ボスを中心に4方向へ長い帯
+      for (let i = 0; i < 4; i++) this.tele(u, { shape: 'rect', len: 24, w: 3.2, wind: 1.3 * wf, act, dir: u.face.clone().applyAxisAngle(UP, i * Math.PI / 2 + Math.PI / 4), name: i ? '' : a.name, big: i === 0 });
+    } else if (pat === 2) {
+      // 輪：ボスのすぐそば（内側）だけが安全
+      this.tele(u, { shape: 'ring', r0: 3.2, r: 13, wind: 1.5 * wf, act, name: a.name, big: true });
+    } else {
+      this.tele(u, { shape: 'circle', r: 7, wind: 1.5 * wf, act, at: lead(t, 1.5 * wf), name: a.name, big: true });
+      this.tele(u, { shape: 'circle', r: 4.5, wind: 1.5 * wf, act, name: '' });
+    }
+    // 連続の着弾：全員の足元を順に狙う
+    if (D >= 0.35) {
+      const n = 3 + Math.round(D * 4);
+      for (let i = 0; i < n; i++) this.later(0.5 + i * 0.28, () => {
+        if (!u.alive) return;
+        const al = this.living('ally');
+        if (!al.length) return;
+        const tt = al[i % al.length];
+        this.tele(u, { shape: 'circle', r: 2.6, wind: 0.9 * wf, act: { ...act, power: act.power * 0.5 }, at: lead(tt, 0.9 * wf), name: '' });
+      });
+    }
   }
   // テレグラフ（予兆表示 → 発動）
   tele(owner, o) {
     const center = (o.at || owner.pos).clone();
-    const dir = owner.face.clone();
+    const dir = (o.dir || owner.face).clone();
     const id = ++this.uidSeq;
-    const vis = { shape: o.shape, r: o.r, ang: o.ang, len: o.len, w: o.w, wind: o.wind, big: !!o.big, at: !!o.at };
+    const vis = { shape: o.shape, r: o.r, r0: o.r0, ang: o.ang, len: o.len, w: o.w, wind: o.wind, big: !!o.big, at: !!o.at };
     const { g, f } = this.teleFx(id, owner, vis, center, dir);
     const tl = { id, owner, ...o, center, dir, mesh: g, fill: f, t: 0 };
     this.teles.push(tl);
@@ -1082,6 +1134,7 @@ export class Battle {
     const color = o.big ? 0xff2266 : 0xff4444;
     let geo, fillGeo;
     if (o.shape === 'circle') { geo = new THREE.CircleGeometry(o.r, 48); }
+    else if (o.shape === 'ring') { geo = new THREE.RingGeometry(o.r0, o.r, 64); }
     else if (o.shape === 'sector') { geo = new THREE.CircleGeometry(o.r, 32, -o.ang / 2, o.ang); }
     else { geo = new THREE.PlaneGeometry(o.w, o.len); geo.translate(0, o.len / 2, 0); }
     fillGeo = geo.clone();
@@ -1093,15 +1146,16 @@ export class Battle {
     // 縁取り（発光）
     let edgeGeo = null;
     if (o.shape === 'circle') edgeGeo = new THREE.RingGeometry(o.r - 0.14, o.r, 64);
+    else if (o.shape === 'ring') edgeGeo = new THREE.RingGeometry(o.r0, o.r0 + 0.14, 64);
     else if (o.shape === 'sector') edgeGeo = new THREE.RingGeometry(o.r - 0.14, o.r, 32, 1, -o.ang / 2, o.ang);
     else { edgeGeo = new THREE.PlaneGeometry(o.w, 0.14); edgeGeo.translate(0, o.len, 0); }
     const edge = new THREE.Mesh(edgeGeo, new THREE.MeshBasicMaterial({ color: hdr(color, 1.6), transparent: true, depthWrite: false, side: THREE.DoubleSide }));
     edge.rotation.x = -Math.PI / 2; g.add(edge);
-    if (o.big) {
+    if (o.big && o.r) {
       const rc = new THREE.Mesh(new THREE.PlaneGeometry(o.r * 2.1, o.r * 2.1), new THREE.MeshBasicMaterial({ map: getRuneTex(), color: hdr(color, 1.3), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
       rc.rotation.x = -Math.PI / 2; rc.position.y = 0.02; g.add(rc); g.userData.rune = rc;
-      SFX.play('warn');
     }
+    if (o.big) SFX.play('warn');
     g.position.set(center.x, 0.06, center.z);
     // 向き：ローカル+Y(平面)→ワールド向き
     const ang = Math.atan2(dir.x, -dir.z);
@@ -1124,6 +1178,7 @@ export class Battle {
     const dx = p.x - tl.center.x, dz = p.z - tl.center.z;
     const d = Math.hypot(dx, dz);
     if (tl.shape === 'circle') return d < tl.r + rad;
+    if (tl.shape === 'ring') return d > tl.r0 - rad && d < tl.r + rad;
     if (tl.shape === 'sector') {
       if (d > tl.r + rad) return false;
       if (d < 0.8) return true;
@@ -1155,7 +1210,8 @@ export class Battle {
     const u = tl.owner;
     const col = typeColor(tl.act.type);
     if (tl.proj) {
-      this.shoot(u, tl.dir.clone(), tl.act, { speed: 16, r: tl.name ? 0.6 : 0.35, color: col, life: tl.len / 16 + 0.1 });
+      const sp = 16 * (1 + 0.5 * Math.min(1, this.diff));
+      this.shoot(u, tl.dir.clone(), tl.act, { speed: sp, r: tl.name ? 0.6 : 0.35, color: col, life: tl.len / sp + 0.1 });
       return;
     }
     if (tl.dash) { u.dashT = 0.3; u.dashV.copy(tl.dir).multiplyScalar(tl.len / 0.3); }
@@ -1167,6 +1223,7 @@ export class Battle {
     }
     if (tl.shape === 'circle') { this.fxRing(tl.center, col, 0.5, tl.r, 0.4); this.fxBurst(tl.center, col, tl.big ? 40 : 16, tl.r * 1.2, 0.6); if (tl.big) { this.shake(0.5, 0.4); this.fxPillar(tl.center, col, tl.r * 0.6, 10, 0.6); this.sfx('boom'); } }
     else if (tl.shape === 'sector') this.fxSlash(u.pos, tl.dir, col, tl.r, tl.ang);
+    else if (tl.shape === 'ring') { this.fxRing(tl.center, col, tl.r0, tl.r, 0.45); this.fxBurst(tl.center, col, tl.big ? 50 : 24, tl.r, 0.6); if (tl.big) { this.shake(0.5, 0.4); this.sfx('boom'); } }
   }
   justDodge(u) {
     if (u.jdT && this.time - u.jdT < 0.5) return;
@@ -1387,7 +1444,7 @@ export class Battle {
     const crit = Math.random() < critR;
     let dmg = base * stab * eff * (crit ? 1.5 : 1) * (0.9 + Math.random() * 0.15) * src.dmgMult(act.type) * tgt.takenMult();
     if (act.ult && src.spec.extra?.ultMul) dmg *= 1 + src.spec.extra.ultMul;
-    dmg *= src.team === 'enemy' ? BAL.DMG_ENEMY : BAL.DMG_PLAYER;
+    dmg *= src.team === 'enemy' ? BAL.DMG_ENEMY * (1 + BAL.ENEMY_DMG_UP * this.diff) : BAL.DMG_PLAYER;
     dmg = Math.max(1, Math.round(dmg));
     tgt.hp -= dmg; tgt.flash = 0.1; tgt.hitsTaken++;
     // ノックバック・のけぞり
@@ -1524,21 +1581,22 @@ export class Battle {
   checkEnd(dt) {
     if (this.spawning > 0) { this.spawning -= dt; return; }
     if (!this.living('ally').some((u) => !u.summoned)) { this.finish(false); return; }
+    if (this.time >= this.timeLimit) { this.finish(false, false, true); return; }
     if (this.wave >= 0 && this.living('enemy').length === 0 && !this.waitingWave) {
       if (this.wave >= this.wavesDef.length - 1) { this.finish(true); return; }
       this.waitingWave = true;
       this.later(1.2, () => { this.waitingWave = false; this.nextWave(); });
     }
   }
-  finish(win, retire) {
+  finish(win, retire, timeup) {
     if (this.over) return;
     this.over = true;
     const stars = win ? 1 + (this.koAllies === 0 ? 1 : 0) + (this.time < 150 ? 1 : 0) : 0;
-    this.banner(win ? 'STAGE CLEAR' : retire ? 'RETIRE' : 'DEFEAT', win ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : '', 2000, win ? 'win' : 'lose');
+    this.banner(win ? 'STAGE CLEAR' : retire ? 'RETIRE' : timeup ? 'TIME UP' : 'DEFEAT', win ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : '', 2000, win ? 'win' : 'lose');
     if (win) this.slow(0.3, 1.2);
     SFX.play(win ? 'win' : 'lose');
     BGM.stop(0.6);
-    const r = { win, stars, time: this.time, kills: this.kills, branch: this.branchUses, ult: this.ultUses, combo: this.maxCombo || 0, retire: !!retire };
+    const r = { win, stars, time: this.time, kills: this.kills, branch: this.branchUses, ult: this.ultUses, combo: this.maxCombo || 0, retire: !!retire, timeup: !!timeup };
     if (this.isHost) { this.netFlush(); this.net.send({ t: 'end', r }); }
     setTimeout(() => this.onEnd(r), 2200);
   }
@@ -1777,7 +1835,11 @@ export class Battle {
   }
   updateHUD() {
     const t = Math.floor(this.time);
-    this.$('.b-time').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    // 制限時間の残り（30秒を切ると赤く点滅）
+    const rem = Math.max(0, Math.ceil(this.timeLimit - this.time));
+    const tm = this.$('.b-time');
+    tm.textContent = `${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, '0')}`;
+    tm.classList.toggle('low', rem <= 30 && !this.over);
     if (this.boss) {
       const k = Math.max(0, this.boss.hp / this.boss.maxHp);
       this.$('.b-boss-bar i').style.width = (k * 100) + '%';

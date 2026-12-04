@@ -1,7 +1,7 @@
 // 画面UI
 import {
   CHARS, PLAYABLE, FAMILY, CARDS, MOVES, CHAPTERS, STAGES, STAT_KEYS, STAT_NAMES, CARD_KIND_NAME, TYPES,
-  boardFor, boardEffects, nodeLabel, calcStats, expToNext, buildSpec, canEquip, cardDesc, cardMaxLv, cardLvCost,
+  BAL, boardFor, boardEffects, nodeLabel, calcStats, expToNext, buildSpec, canEquip, cardDesc, cardMaxLv, cardLvCost,
   AREAS, WORLDS, specPower, stagePower, stageWaves, stageRewards, innateMove, defaultUltMove, parseAbility,
  branchPath, DUP_MAX, DUP_STEPS, dupCost,
 } from './game.js';
@@ -311,7 +311,7 @@ function result(st, hard, r, out, before, coopIds) {
     <div class="res-body">
     <h1 data-t="${r.win ? 'STAGE CLEAR' : 'DEFEAT'}">${r.win ? 'STAGE CLEAR' : 'DEFEAT'}</h1>
     ${r.win ? `<div class="big-stars">${[0, 1, 2].map((i) => `<i class="${r.stars > i ? 'on' : ''}" style="--d:${0.3 + i * 0.25}s">★</i>`).join('')}</div>
-      <div class="star-cond"><span class="${r.stars >= 1 ? 'ok' : ''}">クリア</span><span class="${out && r.stars >= 2 ? 'ok' : ''}">誰も倒れない</span><span class="${r.stars >= 3 ? 'ok' : ''}">2分30秒以内</span></div>` : '<p>キャラを育成・カードを編成して再挑戦しよう！</p>'}
+      <div class="star-cond"><span class="${r.stars >= 1 ? 'ok' : ''}">クリア</span><span class="${out && r.stars >= 2 ? 'ok' : ''}">誰も倒れない</span><span class="${r.stars >= 3 ? 'ok' : ''}">2分30秒以内</span></div>` : (r.timeup ? `<p>時間切れ！（制限時間 ${Math.floor(BAL.TIME_LIMIT / 60)}分）火力を上げて、素早く倒そう</p>` : '<p>キャラを育成・カードを編成して再挑戦しよう！</p>')}
     <div class="res-stats"><span>TIME <b>${Math.floor(r.time / 60)}:${String(Math.floor(r.time % 60)).padStart(2, '0')}</b></span><span>撃破 <b>${r.kills}</b></span><span>分岐 <b>${r.branch}</b></span><span>必殺 <b>${r.ult}</b></span><span>最大 <b>${r.combo || 0}</b> HIT</span></div>
     ${r.win ? `<div class="res-chars">${ids.map((id, i) => {
       const cs = s.chars[id], b = before[id];

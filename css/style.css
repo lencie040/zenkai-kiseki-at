@@ -855,3 +855,8 @@ textarea { width: 100%; font-family: monospace; }
 
 .cm-link { position: absolute; top: 6px; right: 6px; font-size: .58rem; font-weight: 900; padding: 1px 6px; border-radius: 4px; background: #0008; border: 1px solid #fff4; }
 .cm-link.open { color: #8dffb8; border-color: #5dff9a88; } .cm-link.relay { color: #ffd34f; border-color: #ffd34f88; } .cm-link.connecting { color: var(--muted); animation: twinkle .8s infinite alternate; }
+/* 制限時間 */
+.b-time { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 6px; background: #0007; border: 1px solid #ffffff2a; }
+.b-time::before { content: ""; width: .8em; height: .8em; border-radius: 50%; border: 2px solid currentColor; opacity: .8; }
+.b-time.low { color: #ff6b7a; border-color: #ff6b7a99; animation: timeLow .5s ease-in-out infinite alternate; }
+@keyframes timeLow { to { background: #7a102099; transform: scale(1.08); } }
