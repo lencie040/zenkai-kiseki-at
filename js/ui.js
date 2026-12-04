@@ -260,7 +260,7 @@ function result(st, hard, r, out, before) {
   app.innerHTML = `<div class="bg-fx"></div><div class="result ${r.win ? 'win' : 'lose'}">
     <div class="res-pt">${portraitHTML(lead, 'hero')}</div>
     <div class="res-body">
-    <h1>${r.win ? 'STAGE CLEAR' : 'DEFEAT'}</h1>
+    <h1 data-t="${r.win ? 'STAGE CLEAR' : 'DEFEAT'}">${r.win ? 'STAGE CLEAR' : 'DEFEAT'}</h1>
     ${r.win ? `<div class="big-stars">${[0, 1, 2].map((i) => `<i class="${r.stars > i ? 'on' : ''}" style="--d:${0.3 + i * 0.25}s">★</i>`).join('')}</div>
       <div class="star-cond"><span class="${r.stars >= 1 ? 'ok' : ''}">クリア</span><span class="${out && r.stars >= 2 ? 'ok' : ''}">誰も倒れない</span><span class="${r.stars >= 3 ? 'ok' : ''}">2分30秒以内</span></div>` : '<p>キャラを育成・カードを編成して再挑戦しよう！</p>'}
     <div class="res-stats"><span>TIME <b>${Math.floor(r.time / 60)}:${String(Math.floor(r.time % 60)).padStart(2, '0')}</b></span><span>撃破 <b>${r.kills}</b></span><span>分岐 <b>${r.branch}</b></span><span>必殺 <b>${r.ult}</b></span><span>最大 <b>${r.combo || 0}</b> HIT</span></div>
@@ -575,7 +575,7 @@ function summonAnim(res, done) {
     timers.forEach(clearTimeout);
     ov.classList.add('reveal');
     const box = ov.querySelector('.sm-results');
-    box.innerHTML = `<div class="pull-grid n${res.length}">${res.map((r, i) => {
+    box.innerHTML = `<div class="sm-title"><span>SUMMON RESULT</span><b>召喚結果</b></div><div class="pull-grid n${res.length}">${res.map((r, i) => {
       const rar = resRarity(r);
       const inner = r.type === 'char'
         ? `<div class="pull-char t${tierOf(r.id)}">${portraitHTML(CHARS[r.id], 'mid')}<div class="pc-n">${esc(CHARS[r.id].name)}</div>${tierStars(r.id)}</div>`

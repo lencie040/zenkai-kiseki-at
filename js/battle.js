@@ -4,8 +4,9 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { CHARS, typeMult, BAL, buildEnemySpec } from './game.js';
-import { kanjiCanvas, imgPath, typeColor, clamp, portraitHTML, esc, charColors } from './util.js';
+import { kanjiCanvas, whenSerifReady, kanjiOf, imgPath, typeColor, clamp, portraitHTML, esc, charColors } from './util.js';
 import { navIcon } from './icons.js';
 import { arenaFloor, arenaRim } from './arena.js';
 import * as SFX from './sfx.js';
@@ -16,14 +17,33 @@ const screenUp = new THREE.Vector3();
 // 1を超える色はブルーム（発光）の対象になる
 const hdr = (c, k = 2) => new THREE.Color(c).multiplyScalar(k);
 const easeOutBack = (x) => 1 + 2.7 * Math.pow(x - 1, 3) + 1.7 * Math.pow(x - 1, 2);
+// 仕上げの色調：周辺減光・コントラスト・彩度・画面端の色収差（大技の瞬間だけ強まる）
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null }, uAb: { value: 0 }, uTint: { value: new THREE.Color(0x2a4a8a) } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uAb; uniform vec3 uTint; varying vec2 vUv;
+    void main(){
+      vec2 d = vUv - 0.5; float r2 = dot(d, d);
+      vec2 off = d * (0.0025 + uAb) * r2 * 4.0;
+      vec3 c = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, 1.1);
+      c = (c - 0.5) * 1.06 + 0.5;
+      c += (1.0 - l) * uTint * 0.06 + l * vec3(0.025, 0.012, -0.012);
+      c *= 1.0 - smoothstep(0.12, 0.5, r2) * 0.32;
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }`,
+};
 
 // ---------- テクスチャ ----------
 const texCache = new Map();
 const loader = new THREE.TextureLoader();
 function charTex(ch) {
   if (texCache.has(ch.id)) return texCache.get(ch.id);
-  const kt = new THREE.CanvasTexture(kanjiCanvas(ch, 256));
+  const kc = kanjiCanvas(ch, 256);
+  const kt = new THREE.CanvasTexture(kc);
   kt.colorSpace = THREE.SRGBColorSpace;
+  whenSerifReady(kanjiOf(ch), () => { kanjiCanvas(ch, 256, kc); kt.needsUpdate = true; });
   const entry = { tex: kt, flip: kt, aspect: 1, isImg: false, listeners: [] };
   texCache.set(ch.id, entry);
   const src = imgPath(ch);
@@ -406,11 +426,16 @@ export class Battle {
     this.marker.rotation.x = Math.PI; this.scene.add(this.marker);
     // ポストエフェクト（ブルーム）
     if (this.hi) {
-      this.composer = new EffectComposer(this.renderer);
+      // MSAA付きの描画先（ポストエフェクト使用時はキャンバスのアンチエイリアスが効かないため）
+      const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.renderer.capabilities.isWebGL2 ? 4 : 0 });
+      this.composer = new EffectComposer(this.renderer, rt);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.46, 0.3, 1.02);
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
+      this.grade = new ShaderPass(GradeShader);
+      this.grade.uniforms.uTint.value = new THREE.Color(theme[0]).lerp(new THREE.Color(0x1d3f8f), 0.5);
+      this.composer.addPass(this.grade);
     }
     this.onResize = () => {
       const W = this.el.clientWidth, H = this.el.clientHeight;
@@ -591,7 +616,7 @@ export class Battle {
   // ===== 時間 =====
   later(t, fn) { this.timers.push({ t, fn }); }
   slow(scale, t) { this.timeScale = scale; this.slowT = t; }
-  shake(a, t) { this.shakeA = Math.max(this.shakeA, a); this.shakeT = Math.max(this.shakeT, t); }
+  shake(a, t) { this.shakeA = Math.max(this.shakeA, a); this.shakeT = Math.max(this.shakeT, t); this.abKick = Math.max(this.abKick || 0, a * 0.014); }
   loop(now) {
     this.raf = requestAnimationFrame(this.loop);
     const real = Math.min(0.05, (now - this.last) / 1000);
@@ -1369,6 +1394,7 @@ export class Battle {
       this.camera.position.copy(this.camPos);
       if (this.shakeT > 0) { this.shakeT -= real; const a = this.shakeA * (this.shakeT > 0 ? 1 : 0); this.camera.position.x += (Math.random() - 0.5) * a; this.camera.position.y += (Math.random() - 0.5) * a; }
       else this.shakeA = 0;
+      if (this.grade) { this.abKick = Math.max(0, (this.abKick || 0) - real * 0.05); this.grade.uniforms.uAb.value = this.abKick; }
       this.camera.lookAt(this.camPos.x - this.camOff.x, 1, this.camPos.z - this.camOff.z);
     }
     // スプライトと同じ、画面に平行な面にHPと目印を置く。

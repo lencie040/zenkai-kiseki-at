@@ -68,41 +68,63 @@ export function portraitHTML(ch, cls = '') {
   return `<div class="portrait kanji ${cls}" style="--c1:${c1};--c2:${c2};color:${fg}"><span>${esc(kanjiOf(ch))}</span></div>`;
 }
 
-// 3D用：漢字アイコンのキャンバス
-export function kanjiCanvas(ch, size = 256) {
-  const cv = document.createElement('canvas');
+// 3D用：漢字アイコンのキャンバス（DOMの紋章と同じ意匠）
+const SERIF = '"Noto Serif JP","Hiragino Mincho ProN","Yu Mincho",serif';
+export function kanjiCanvas(ch, size = 256, cv = document.createElement('canvas')) {
   cv.width = cv.height = size;
   const g = cv.getContext('2d');
   const [c1, c2] = charColors(ch);
-  const r = size / 2;
-  const grad = g.createRadialGradient(r * 0.8, r * 0.7, r * 0.1, r, r, r);
-  grad.addColorStop(0, c1);
-  grad.addColorStop(0.57, c1);
-  grad.addColorStop(1, '#162a47');
-  g.fillStyle = grad;
-  g.beginPath(); g.arc(r, r, r * 0.92, 0, Math.PI * 2); g.fill();
-  g.lineWidth = size * 0.06; g.strokeStyle = c2; g.stroke();
-  // 外周の金属縁と文字盤
-  const trim = g.createLinearGradient(0, 0, size, size);
-  for (const [pos, col] of [[0,'#795837'], [.32,'#fff7ce'], [.68,'#ac8351'], [1,'#ffe0a1']]) trim.addColorStop(pos, col);
-  g.strokeStyle = trim;
-  for (const [radius, width] of [[.965, .024], [.86, .015], [.75, .006]]) {
-    g.lineWidth = size * width;
-    g.beginPath(); g.arc(r, r, r * radius, 0, Math.PI * 2); g.stroke();
+  const r = size / 2, TAU = Math.PI * 2;
+  const ring = (rad, fill) => { g.beginPath(); g.arc(r, r, r * rad, 0, TAU); g.fillStyle = fill; g.fill(); };
+  // 影
+  g.save(); g.shadowColor = '#000a'; g.shadowBlur = size * .05; g.shadowOffsetY = size * .02;
+  ring(.95, '#3a2614'); g.restore();
+  // 金の外輪（対応ブラウザは円錐グラデーションで金属の映り込み）
+  let gold;
+  if (g.createConicGradient) {
+    gold = g.createConicGradient(Math.PI * 1.17, r, r);
+    [[0,'#7a5632'],[.09,'#fff3cb'],[.19,'#c1945a'],[.33,'#6b4524'],[.48,'#f7dca2'],[.62,'#a77a45'],[.78,'#fff0c0'],[.9,'#8b6238'],[1,'#7a5632']].forEach(([t, c]) => gold.addColorStop(t, c));
+  } else {
+    gold = g.createLinearGradient(0, 0, size, size);
+    [[0,'#795837'],[.32,'#fff7ce'],[.68,'#ac8351'],[1,'#ffe0a1']].forEach(([t, c]) => gold.addColorStop(t, c));
   }
-  g.save(); g.translate(r, r); g.fillStyle = '#fff2c9';
-  for (let i = 0; i < 32; i++) {
-    g.fillRect(-r * .015, -r * .84, r * .03, r * (i % 8 ? .04 : .12));
-    g.rotate(Math.PI / 16);
-  }
+  ring(.95, gold);
+  ring(.835, '#0a1428');
+  // 宝玉
+  const gem = g.createRadialGradient(r, r * .88, r * .05, r, r * .88, r * .86);
+  gem.addColorStop(0, mixHex(c1, '#ffffff', .38)); gem.addColorStop(.5, c1); gem.addColorStop(1, mixHex(c1, '#0b1630', .48));
+  ring(.82, gem);
+  // キャラの2色目の細い輪
+  g.beginPath(); g.arc(r, r, r * .78, 0, TAU); g.lineWidth = size * .016; g.strokeStyle = mixHex(c2, '#ffffff', .15); g.stroke();
+  // 目盛り
+  g.save(); g.translate(r, r); g.fillStyle = '#ffeec4cc';
+  for (let i = 0; i < 32; i++) { g.fillRect(-r * .012, -r * .74, r * .024, r * (i % 8 ? .035 : .08)); g.rotate(TAU / 32); }
   g.restore();
+  // 映り込み
+  const sp = g.createRadialGradient(r, r * .42, 0, r, r * .42, r * .62);
+  sp.addColorStop(0, '#ffffff66'); sp.addColorStop(.6, '#ffffff12'); sp.addColorStop(1, '#ffffff00');
+  g.save(); g.beginPath(); g.arc(r, r, r * .82, 0, TAU); g.clip(); g.fillStyle = sp; g.fillRect(0, 0, size, size); g.restore();
+  // 漢字
+  const k = kanjiOf(ch);
   const fg = luminance(c1) > 0.6 ? '#1d1d26' : '#ffffff';
-  g.font = `900 ${size * 0.56}px "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif`;
+  g.font = `900 ${size * 0.5}px ${SERIF}`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.lineWidth = size * 0.04; g.strokeStyle = fg === '#ffffff' ? '#00000088' : '#ffffffaa';
-  g.strokeText(kanjiOf(ch), r, r * 1.04);
-  g.fillStyle = fg; g.fillText(kanjiOf(ch), r, r * 1.04);
+  g.save(); g.shadowColor = '#000b'; g.shadowBlur = size * .03; g.shadowOffsetY = size * .012;
+  g.lineWidth = size * .03; g.strokeStyle = fg === '#ffffff' ? '#00000070' : '#ffffffa0';
+  g.strokeText(k, r, r * 1.05); g.restore();
+  g.fillStyle = fg; g.fillText(k, r, r * 1.05);
   return cv;
+}
+// 明朝のWebフォントが届いてから描き直す（canvasは自動では読み込まないため）
+export function whenSerifReady(text, fn) {
+  if (!document.fonts?.load) return;
+  if (document.fonts.check(`900 32px "Noto Serif JP"`, text)) return;
+  document.fonts.load(`900 32px "Noto Serif JP"`, text).then((f) => { if (f.length) fn(); }, () => {});
+}
+export function mixHex(a, b, t) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const A = p(a), B = p(b);
+  return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join('');
 }
 
 export function toast(msg, ms = 2200) {
