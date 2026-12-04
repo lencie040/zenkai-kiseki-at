@@ -2,7 +2,7 @@
 import {
   CHARS, PLAYABLE, FAMILY, CARDS, MOVES, CHAPTERS, STAGES, STAT_KEYS, STAT_NAMES, CARD_KIND_NAME, TYPES,
   boardFor, boardEffects, nodeLabel, calcStats, expToNext, buildSpec, canEquip, cardDesc, cardMaxLv, cardLvCost,
-  stageWaves, stageRewards, innateMove, defaultUltMove, parseAbility,
+  AREAS, stageWaves, stageRewards, innateMove, defaultUltMove, parseAbility,
  branchPath, DUP_MAX, DUP_STEPS, dupCost,
 } from './game.js';
 import * as SV from './save.js';
@@ -25,6 +25,8 @@ const rankBadge = (n) => `<span class="rankb">RANK <b>${n}</b></span>`;
 const ico = (k) => `<span class="i-item">${itemIcon(k)}</span>`;
 const scenery = (key) => `--scene:url('${new URL('../img/scenes/' + key + '.webp', import.meta.url)}')`;
 const MAT_KEYS = Object.keys(SV.MAT_NAMES);
+// キャラのタイプから、そのキャラが暮らしていそうなエリアの風景を選ぶ
+const homeArea = (c) => (AREAS.find((a) => a.types.includes(c.types[0])) || AREAS.find((a) => c.types.some((t) => a.types.includes(t))) || { key: 'A6' }).key;
 
 function costHTML(cost) {
   const p = [];
@@ -436,7 +438,7 @@ function charDetail(id) {
         <button class="btn primary shine" id="unlockBtn" ${SV.canPay(next.cost) && cs.lv >= next.needLv ? '' : 'disabled'}>解放する</button></div>` : '<p class="hl center">全マス解放済み！ 極オーラが発動中。</p>'}`;
   }
   page(`<button class="btn sm ghost" data-go="chars">← 一覧</button>
-    <section class="cd-head" style="--c1:${c1};--c2:${c2};--tc:${typeColor(c.types[0])}"><div class="cd-pt">${portraitHTML(c, 'big')}</div>
+    <section class="cd-head" style="${scenery(homeArea(c))};--c1:${c1};--c2:${c2};--tc:${typeColor(c.types[0])}"><div class="cd-pt"><div class="cd-ring">${magicCircle(typeColor(c.types[0]))}</div>${portraitHTML(c, 'big')}</div>
       <div class="cd-info"><div class="cd-no">No.${esc(c.id)} ${tierStars(id)}</div><h2>${esc(c.name)}</h2><div>${typeChips(c.types)} ${rankBadge(c.rank)}</div>
       ${owned ? `<div class="cd-lv">Lv <b>${cs.lv}</b> ・ ボード ${cs.board}/${boardFor(c).length}${cs.dup ? ` ・ <span class="dupb ${cs.dup >= DUP_MAX ? 'max' : ''}">${dupLabel(cs.dup)}</span>` : ''}</div>` : '<div class="muted">未所持（ガチャ・ステージ初回クリア・交換所で入手）</div>'}</div></section>
     <div class="tabs">${tabs.map((t) => `<button class="${detailTab === t ? 'on' : ''}" data-dt="${t}">${tabName[t]}</button>`).join('')}</div>
