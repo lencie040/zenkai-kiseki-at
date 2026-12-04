@@ -10,6 +10,7 @@ import { Battle } from './battle.js';
 import { portraitHTML, esc, typeColor, RARITY_COLOR, fmt, toast, RARITIES, charColors } from './util.js';
 import { itemIcon, navIcon, kindIcon, statIcon, moveArt, effectArt, magicCircle } from './icons.js';
 import * as SFX from './sfx.js';
+import * as BGM from './bgm.js';
 import { DATA } from './db.js';
 
 const app = document.getElementById('app');
@@ -68,6 +69,7 @@ const pageTitle = (icon, title, sub = '') => `<div class="ptitle">${navIcon(icon
 export function go(screen, arg) {
   current = screen;
   window.scrollTo(0, 0);
+  if (screen !== 'title') BGM.play('home');
   ({ title, home, stages, party, chars, charDetail, cards, gacha, missions, shop, settings })[screen](arg);
 }
 app.addEventListener('click', (e) => {
@@ -233,6 +235,7 @@ function preBattle(st, hard) {
 function startBattle(st, hard) {
   const s = S();
   current = 'battle';
+  BGM.play('battle', 0.6);
   app.innerHTML = '<div class="battle-wrap" id="battleWrap"></div>';
   const wrap = document.getElementById('battleWrap');
   const party = s.party.map((id) => buildSpec(s, id));
@@ -258,6 +261,7 @@ function result(st, hard, r, out, before) {
   current = 'result';
   const s = S();
   SFX.play(r.win ? 'win' : 'lose');
+  setTimeout(() => { if (current === 'result') BGM.play(r.win ? 'victory' : 'home'); }, r.win ? 1200 : 1800);
   const lead = CHARS[s.party[0]];
   app.innerHTML = `<div class="bg-fx"></div><div class="result ${r.win ? 'win' : 'lose'}">
     <div class="res-pt">${portraitHTML(lead, 'hero')}</div>
@@ -569,6 +573,7 @@ function summonAnim(res, done) {
     <div class="sm-results"></div><div class="sm-skip">TAP でスキップ</div>`;
   document.body.appendChild(ov);
   SFX.play('summon');
+  BGM.setDuck(true);
   let phase = 0;
   const timers = [];
   const showResults = () => {
@@ -586,7 +591,7 @@ function summonAnim(res, done) {
       return `<div class="pull r-${rar}" style="--rc:${RARITY_COLOR[rar]};--d:${i * 0.14}s"><div class="flip"><div class="back">${kindIcon(r.type === 'char' ? 'branch' : 'ult')}</div><div class="front">${inner}<div class="tag">${tag}</div></div></div></div>`;
     }).join('')}</div><button class="btn primary" id="smOk">OK</button>`;
     res.forEach((r, i) => timers.push(setTimeout(() => SFX.play(['SSR', 'UR'].includes(resRarity(r)) ? 'rare' : 'reveal', 0), 300 + i * 140)));
-    box.querySelector('#smOk').onclick = (e) => { e.stopPropagation(); ov.remove(); done?.(); };
+    box.querySelector('#smOk').onclick = (e) => { e.stopPropagation(); ov.remove(); BGM.setDuck(false); done?.(); };
   };
   ov.addEventListener('click', () => { if (phase === 0) showResults(); else ov.querySelectorAll('.pull').forEach((p) => p.style.setProperty('--d', '0s')); });
   timers.push(setTimeout(() => { ov.classList.add('burst'); SFX.play(['SSR', 'UR'].includes(best) ? 'rare' : 'reveal'); }, 1500));
@@ -645,6 +650,7 @@ function settings() {
   const st = s.settings;
   page(pageTitle('settings', '設定・遊び方') + `
     <section class="glass pad"><h3>オプション</h3>
+      <label class="opt">BGMの音量<input type="range" id="optBgm" min="0" max="1" step="0.05" value="${st.bgm ?? 0.5}"></label>
       <label class="opt">効果音の音量<input type="range" id="optVol" min="0" max="1" step="0.05" value="${st.volume ?? 0.6}"></label>
       <label class="opt">グラフィック品質<select id="optQ"><option value="high" ${st.quality !== 'low' ? 'selected' : ''}>高（光の演出あり）</option><option value="low" ${st.quality === 'low' ? 'selected' : ''}>低（軽量）</option></select></label>
       <label class="chk"><input type="checkbox" id="optHint" ${st.hints !== false ? 'checked' : ''}> 戦闘中に操作ヒントを表示</label></section>
@@ -672,6 +678,7 @@ function settings() {
     <p class="muted small center">全界軌跡AT ／ キャラクター・設定：オリジナル</p>`);
   document.getElementById('optVol').oninput = (e) => { st.volume = Number(e.target.value); SFX.setVolume(st.volume); SV.save(); };
   document.getElementById('optVol').onchange = () => SFX.play('click');
+  document.getElementById('optBgm').oninput = (e) => { st.bgm = Number(e.target.value); BGM.setVolume(st.bgm); SV.save(); };
   document.getElementById('optQ').onchange = (e) => { st.quality = e.target.value; SV.save(); };
   document.getElementById('reloadData').onclick = () => location.reload();
   document.getElementById('optHint').onchange = (e) => { st.hints = e.target.checked; SV.save(); };
@@ -684,5 +691,6 @@ function settings() {
 export function boot() {
   SV.load();
   SFX.setVolume(S().settings.volume ?? 0.6);
+  BGM.setVolume(S().settings.bgm ?? 0.5);
   go('title');
 }

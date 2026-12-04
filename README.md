@@ -68,7 +68,8 @@ node tools/update_data.mjs --offline    # data/*.csv から作り直す
 
 - バトル：ブルーム（発光）、MSAA、色調補正（周辺減光・コントラスト・大技時の色収差）、床の魔法陣、光の結界、漂う光の粒、ヒット時の閃光、コンボ数表示、ボス出現時の WARNING、分岐時の魔法陣、必殺技のカットイン、HP低下時の赤い画面縁。設定の「グラフィック品質：低」で発光をオフにして軽くできます。
 - 立ち絵の無いキャラは、シートの「漢字」1文字を金縁メダル風の紋章にして表示（画面は `css/style.css` の `.portrait.kanji`、3Dは `js/util.js` の `kanjiCanvas`）。
-- 効果音は Web Audio でその場で合成しているので音声ファイルはありません（`js/sfx.js`）。アイコンはすべてインラインSVG（`js/icons.js`）。
+- 効果音もBGMも Web Audio でその場で合成しているので音声ファイルはありません（`js/sfx.js`／`js/bgm.js`）。
+- BGMはオリジナル曲4曲：ホーム「軌跡の街」、戦闘「交差する世界線」、ボス戦「虚ろの主」（WARNING で切替）、勝利「凱旋」。曲はコード進行・メロディ・リズムのデータとして `js/bgm.js` の `TRACKS` に書いてあります。音量は設定画面の「BGMの音量」で変更でき、ポーズ中・召喚演出中は小さくなり、別のタブに切り替えると止まります。アイコンはすべてインラインSVG（`js/icons.js`）。
 - フォントは Google Fonts（M PLUS Rounded 1c／Dela Gothic One／Noto Serif JP）。
 
 バランス数値は `js/game.js` 冒頭の `BAL` にまとめてあります。

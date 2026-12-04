@@ -10,6 +10,7 @@ import { kanjiCanvas, whenSerifReady, kanjiOf, imgPath, typeColor, clamp, portra
 import { navIcon } from './icons.js';
 import { arenaFloor, arenaRim } from './arena.js';
 import * as SFX from './sfx.js';
+import * as BGM from './bgm.js';
 
 const ARENA_R = 23;
 const tmpV = new THREE.Vector3();
@@ -579,6 +580,7 @@ export class Battle {
   togglePause() {
     if (this.over) return;
     this.paused = !this.paused;
+    BGM.setDuck(this.paused);
     this.$('.b-pausemenu').classList.toggle('hidden', !this.paused);
   }
   act(a) {
@@ -1205,6 +1207,7 @@ export class Battle {
           this.boss = u; this.$('.b-boss').classList.remove('hidden'); this.$('.b-boss-name').innerHTML = `${esc(u.form.ch.name)} <small>Lv${e.L}・${u.form.types.join('／')}</small>`;
           this.banner('WARNING', `BOSS ${esc(u.form.ch.name)} 出現`, 1800, 'boss');
           SFX.play('bossWarn'); this.shake(0.6, 0.6);
+          BGM.play('boss', 0.5);
           this.fxPillar(p, '#ff2a6a', 2.4, 22, 1.2); this.fxRing(p, '#ff2a6a', 1, 10, 0.8);
         }
       });
@@ -1227,6 +1230,7 @@ export class Battle {
     this.banner(win ? 'STAGE CLEAR' : retire ? 'RETIRE' : 'DEFEAT', win ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : '', 2000, win ? 'win' : 'lose');
     if (win) this.slow(0.3, 1.2);
     SFX.play(win ? 'win' : 'lose');
+    BGM.stop(0.6);
     setTimeout(() => this.onEnd({ win, stars, time: this.time, kills: this.kills, branch: this.branchUses, ult: this.ultUses, combo: this.maxCombo || 0 }), 2200);
   }
   onBranch(u, on, evolved) {
@@ -1519,6 +1523,7 @@ export class Battle {
     }
   }
   destroy() {
+    BGM.setDuck(false);
     cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKey);

@@ -1,5 +1,5 @@
 // 効果音：Web Audio でその場で合成（音声ファイル不要）
-let ctx = null, master = null, noiseBuf = null;
+let ctx = null, master = null, comp = null, noiseBuf = null;
 let volume = 0.6;
 const lastPlay = {};
 
@@ -9,7 +9,7 @@ function init() {
   if (!AC) return null;
   ctx = new AC();
   master = ctx.createGain(); master.gain.value = volume;
-  const comp = ctx.createDynamicsCompressor();
+  comp = ctx.createDynamicsCompressor();
   master.connect(comp); comp.connect(ctx.destination);
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
@@ -17,7 +17,11 @@ function init() {
   return ctx;
 }
 export function setVolume(v) { volume = v; if (master) master.gain.value = v; }
-export function unlock() { const c = init(); if (c && c.state === 'suspended') c.resume(); }
+const unlockFns = [];
+export function unlock() { const c = init(); if (c && c.state === 'suspended') c.resume(); unlockFns.splice(0).forEach((fn) => fn()); }
+// BGMと共用：AudioContextと最終段（コンプレッサー）。ユーザー操作前は null
+export function audio() { return ctx ? { ctx, out: comp } : null; }
+export function onUnlock(fn) { if (ctx) fn(); else unlockFns.push(fn); }
 
 function env(g, t, a, d, peak = 1) {
   g.gain.setValueAtTime(0.0001, t);
