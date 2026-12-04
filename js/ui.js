@@ -776,6 +776,7 @@ async function openRoom(host, code) {
   localStorage.setItem(COOP_NAME, name);
   const lo = loadoutOf(myCoopChar());
   const r = new Room({ code, host, name, loadout: lo, power: loPower(lo), handlers: coopHandlers() });
+  window.__zkRoom = r; // デバッグ用
   room = r;
   coop();
   try {
@@ -788,6 +789,13 @@ async function openRoom(host, code) {
     toast('接続できませんでした：' + esc(e.message || e));
     if (current === 'coop') coop();
   }
+}
+// 接続の状態：ホストから見た各ゲスト／ゲストから見たホスト
+const LINK_TEXT = { open: 'P2P', connecting: '接続中', relay: '中継' };
+function linkBadge(r, m) {
+  if (m.pid === r.pid || (!r.isHost && !m.host)) return '';
+  const st = r.linkState(m.pid);
+  return `<span class="cm-link ${st}" title="${st === 'relay' ? '直接つながらなかったため、Supabase経由で中継しています' : st === 'open' ? '直接つながっています' : ''}">${LINK_TEXT[st]}</span>`;
 }
 function coopStageOptions(sel) {
   const s = S();
@@ -818,7 +826,8 @@ function coop() {
         </div>
         <ul class="small muted coop-note"><li>ルームを作るとコードが出ます。友だちに伝えて「参加」してもらいましょう（最大3人）。</li>
         <li>ステージはルームを作った人（ホスト）が、自分が解放済みのステージから選びます。3人に満たない分はホストの編成からAIが参加します。</li>
-        <li>報酬は各自が受け取り、経験値は連れて行ったキャラに入ります。まだ解放していないステージをクリアしても、クリア記録は付きません。</li></ul>
+        <li>報酬は各自が受け取り、経験値は連れて行ったキャラに入ります。まだ解放していないステージをクリアしても、クリア記録は付きません。</li>
+        <li>戦闘中はホストと直接（P2P）つながります。回線の都合で直接つながらない場合は自動で中継に切り替わります。</li></ul>
         ${isLocalMode() ? '<p class="small">テストモード：同じブラウザの別タブとつながります</p>' : ''}
       </section>`, 'coop');
     const sv = document.getElementById('sbSave');
@@ -844,7 +853,7 @@ function coop() {
   page(pageTitle('party', '協力プレイ', r.isHost ? 'あなたがホストです' : 'ホストの出撃を待っています') + `
     <section class="coop-code glass"><span>ルームコード</span><b>${esc(r.code)}</b><button class="btn sm" id="cpCopy">コピー</button>${r.tr ? '' : '<small class="muted">接続中…</small>'}</section>
     <div class="coop-members">${slots.map(({ m, lo }) => {
-      if (m) { const c = CHARS[m.loadout.charId]; return `<div class="cm-slot ${m.pid === r.pid ? 'me' : ''}">${m.host ? '<span class="cm-host">HOST</span>' : ''}${portraitHTML(c, 'mid')}<div class="cm-name">${esc(m.name)}${m.pid === r.pid ? '<small>あなた</small>' : ''}</div><div class="cm-char">${esc(c.name)} Lv${m.loadout.cs.lv}</div>${powerBadge(m.power || 0)}</div>`; }
+      if (m) { const c = CHARS[m.loadout.charId]; return `<div class="cm-slot ${m.pid === r.pid ? 'me' : ''}">${m.host ? '<span class="cm-host">HOST</span>' : ''}${linkBadge(r, m)}${portraitHTML(c, 'mid')}<div class="cm-name">${esc(m.name)}${m.pid === r.pid ? '<small>あなた</small>' : ''}</div><div class="cm-char">${esc(c.name)} Lv${m.loadout.cs.lv}</div>${powerBadge(m.power || 0)}</div>`; }
       if (lo) { const c = CHARS[lo.charId]; return `<div class="cm-slot ai">${portraitHTML(c, 'mid')}<div class="cm-name">AI</div><div class="cm-char">${esc(c.name)} Lv${lo.cs.lv}</div>${powerBadge(loPower(lo))}</div>`; }
       return `<div class="cm-slot empty"><div class="cm-wait">募集中</div><small>${r.isHost ? '空きはあなたの編成からAIが参加' : 'ホストの編成からAIが参加'}</small></div>`;
     }).join('')}</div>
@@ -893,7 +902,7 @@ function startCoopBattle(msg) {
   try {
     battle = new Battle(wrap, {
       party: units.map((u) => specOf(u.lo)), stage: st, waves: stageWaves(st, hard), settings: S().settings,
-      net: { role: r.isHost ? 'host' : 'guest', me: r.pid, owners: units.map((u) => u.pid), names: units.map((u) => u.name), send: (m) => r.send(m) },
+      net: { role: r.isHost ? 'host' : 'guest', me: r.pid, owners: units.map((u) => u.pid), names: units.map((u) => u.name), send: (m) => r.send(m), rate: () => (r.anyRelay() ? 100 : 50) },
       onEnd: (res) => {
         battle?.destroy(); battle = null;
         r.handlers.battle = null; r.handlers.left = null;

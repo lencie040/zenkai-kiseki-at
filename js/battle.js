@@ -13,8 +13,8 @@ import * as SFX from './sfx.js';
 import * as BGM from './bgm.js';
 
 const ARENA_R = 23;
-// 協力プレイ：状態を送る間隔(ms)と、ほかのキャラを表示する遅れ(ms)
-const NET_INTERVAL = 80, NET_DELAY = 130;
+// 協力プレイ：状態を送る間隔(ms)の既定値（P2P中は50ms、中継があるときは100ms：ui.js の net.rate）
+const NET_INTERVAL = 80;
 // ホストからゲストへ再生させる演出の関数
 const NET_FX = ['fxRing', 'fxSlash', 'fxHit', 'fxCircle', 'fxPillar', 'fxBurst', 'float', 'banner', 'shake', 'myShake', 'skillName', 'fxUlt', 'fxBranch', 'fxJust',
   'fxRevive', 'sfx', 'killFx', 'teleFx', 'teleEnd', 'projFx', 'projEnd', 'spawnFx', 'bossAppear', 'waveLabel', 'addCombo'];
@@ -470,6 +470,8 @@ export class Battle {
       try { Battle.prototype[n].apply(this, a); } catch (e) { console.warn('[協力] 演出の再生に失敗', n, e); }
     }
     const now = performance.now();
+    // 届く間隔をならして、表示の遅れ（補間の待ち）を決める
+    if (this.snapT != null) { const g = now - this.snapT; this.snapGap = this.snapGap ? this.snapGap * 0.9 + g * 0.1 : g; }
     this.snapT = now; this.time = m.time;
     // 受信した時刻とホストの時刻の対応（揺れをならす）
     const off = now - m.rt;
@@ -563,7 +565,7 @@ export class Battle {
     }
     // ほかのキャラ：少し前の時刻の位置を補間して表示
     if (this.rtOff != null) {
-      const rt = now - this.rtOff - NET_DELAY;
+      const rt = now - this.rtOff - clamp((this.snapGap || NET_INTERVAL) * 2 + 20, 70, 300);
       for (const x of this.units) {
         if (!x.alive || !x.samples?.length || (x === u && !this.auto && x.alive)) continue;
         const S = x.samples;
@@ -866,7 +868,7 @@ export class Battle {
       if (!this.waitReady.size || now > this.waitUntil) { this.rt0 = now; this.beginBattle(); }
       this.render(real); return;
     }
-    if (this.isHost && now - (this.lastSnap || 0) > NET_INTERVAL) { this.lastSnap = now; this.netFlush(); }
+    if (this.isHost && now - (this.lastSnap || 0) > (this.net.rate?.() || NET_INTERVAL)) { this.lastSnap = now; this.netFlush(); }
     if (this.paused) { if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera); return; }
     if (this.slowT > 0) { this.slowT -= real; if (this.slowT <= 0) this.timeScale = 1; }
     let dt = real * this.timeScale;

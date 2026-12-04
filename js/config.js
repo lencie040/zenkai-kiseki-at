@@ -4,3 +4,8 @@
 // 空のままでも、設定画面（協力プレイ画面）から自分のブラウザ用に入力できる。
 export const SUPABASE_URL = '';
 export const SUPABASE_ANON_KEY = '';
+
+// P2P接続に使うICEサーバー（空なら Google の無料STUNを使う）。
+// 会社や一部のスマホ回線などで直接つながらない人が多い場合は、TURNサーバーをここに足す。
+// 例：[{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'turn:example.com:3478', username: '...', credential: '...' }]
+export const ICE_SERVERS = [];

@@ -852,3 +852,6 @@ textarea { width: 100%; font-family: monospace; }
 .pw i, .pw b { white-space: nowrap; }
 .cm-slot .pw { padding: 1px 6px; gap: 3px; } .cm-slot .pw b { font-size: .8rem; } .cm-slot .pw i { font-size: .56rem; letter-spacing: 0; }
 .coop-lobby .opt, .coop-members + .party-total + section .opt { gap: 8px; }
+
+.cm-link { position: absolute; top: 6px; right: 6px; font-size: .58rem; font-weight: 900; padding: 1px 6px; border-radius: 4px; background: #0008; border: 1px solid #fff4; }
+.cm-link.open { color: #8dffb8; border-color: #5dff9a88; } .cm-link.relay { color: #ffd34f; border-color: #ffd34f88; } .cm-link.connecting { color: var(--muted); animation: twinkle .8s infinite alternate; }
