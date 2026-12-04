@@ -9,6 +9,7 @@ import { CHARS, typeMult, BAL, buildEnemySpec } from './game.js';
 import { kanjiCanvas, whenSerifReady, kanjiOf, imgPath, typeColor, clamp, portraitHTML, esc, charColors } from './util.js';
 import { navIcon } from './icons.js';
 import { arenaFloor, arenaRim } from './arena.js';
+import { obstacleLayout, buildObstacles } from './obstacles.js';
 import * as SFX from './sfx.js';
 import * as BGM from './bgm.js';
 
@@ -376,6 +377,7 @@ export class Battle {
     this.wave = -1; this.time = 0; this.kills = 0; this.branchUses = 0; this.ultUses = 0; this.koAllies = 0;
     this.timeScale = 1; this.slowT = 0; this.freezeT = 0; this.shakeT = 0; this.shakeA = 0; this.over = false; this.paused = false;
     this.keys = {}; this.joy = new THREE.Vector2(); this.atkHeld = false;
+    this.obstacles = obstacleLayout(stage, ARENA_R);
     this.initThree();
     this.initHUD();
     const n = party.length;
@@ -514,9 +516,13 @@ export class Battle {
     if (this.auto || !u.alive) return;
     const p = new THREE.Vector3(x, 0, z);
     const sp = u.speed();
-    for (const h of this.inHist) { p.x += h.dx * sp * h.dt; p.z += h.dz * sp * h.dt; }
-    const r = Math.hypot(p.x, p.z);
-    if (r > ARENA_R - u.radius) p.multiplyScalar((ARENA_R - u.radius) / r);
+    const ghost = { pos: p, vel: new THREE.Vector3(), radius: u.radius, id: u.id };
+    for (const h of this.inHist) {
+      if (!h.dt) continue;
+      ghost.vel.set(h.dx * sp, 0, h.dz * sp); this.steer(ghost);
+      p.addScaledVector(ghost.vel, h.dt); this.confine(p, u.radius);
+    }
+    this.confine(p, u.radius);
     u.netErr = p.sub(u.pos);
   }
   guestAct(u, a) {
@@ -557,7 +563,11 @@ export class Battle {
       const md = new THREE.Vector3(Number(qd[0]), 0, Number(qd[1]));
       if (md.lengthSq() > 1) md.normalize();
       if (u.predDash > 0) { u.predDash -= real; u.pos.addScaledVector(u.dashV, real); this.fxTrail(u); }
-      else if (sp > 0) { u.pos.addScaledVector(md, sp * real); if (md.lengthSq() > 0.01) { u.face.copy(md).normalize(); u.vel.copy(md).multiplyScalar(sp); } else u.vel.set(0, 0, 0); }
+      else if (sp > 0) {
+        u.vel.copy(md).multiplyScalar(sp); this.steer(u);
+        u.pos.addScaledVector(u.vel, real); this.confine(u.pos, u.radius);
+        if (md.lengthSq() > 0.01) u.face.copy(md).normalize(); else u.vel.set(0, 0, 0);
+      }
       this.inHist.push({ seq: this.netSeq, dx: md.x, dz: md.z, dt: sp > 0 && !(u.predDash > 0) ? real : 0 });
       if (this.inHist.length > 400) this.inHist.shift();
       if (u.netErr) {
@@ -565,8 +575,7 @@ export class Battle {
         if (len > 4) u.pos.add(e); else u.pos.addScaledVector(e, Math.min(1, real * 6));
         e.multiplyScalar(len > 4 ? 0 : 1 - Math.min(1, real * 6));
       }
-      const r = Math.hypot(u.pos.x, u.pos.z);
-      if (r > ARENA_R - u.radius) u.pos.multiplyScalar((ARENA_R - u.radius) / r);
+      this.confine(u.pos, u.radius);
       u.moving = md.lengthSq() > 0.01;
     }
     // ほかのキャラ：少し前の時刻の位置を補間して表示
@@ -614,6 +623,7 @@ export class Battle {
     this.rune = new THREE.Mesh(new THREE.PlaneGeometry(ARENA_R * 1.7, ARENA_R * 1.7), new THREE.MeshBasicMaterial({ map: getRuneTex(), color: accent.clone().multiplyScalar(0.55), transparent: true, opacity: 0.095, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.rune.rotation.x = -Math.PI / 2; this.rune.position.y = 0.03; this.scene.add(this.rune);
     arenaRim(this.scene, ARENA_R, theme, this.hi);
+    this.obsView = buildObstacles(this.scene, this.stage, this.obstacles, theme, getDotTex());
     const foundation = new THREE.Mesh(new THREE.CylinderGeometry(ARENA_R + 1, ARENA_R - 1, 5, 72, 1, true),
       new THREE.MeshStandardMaterial({ color: 0x536380, flatShading: true }));
     foundation.position.y = -2.5; this.scene.add(foundation);
@@ -943,9 +953,8 @@ export class Battle {
       }
       else this.enemyAI(u, dt);
     } else u.vel.set(0, 0, 0);
-    if (u.dashT <= 0) u.pos.addScaledVector(u.vel, dt);
-    const r = Math.hypot(u.pos.x, u.pos.z);
-    if (r > ARENA_R - u.radius) u.pos.multiplyScalar((ARENA_R - u.radius) / r);
+    if (u.dashT <= 0) { this.steer(u); u.pos.addScaledVector(u.vel, dt); }
+    this.confine(u.pos, u.radius);
     u.moving = u.vel.lengthSq() > 0.1;
   }
   separate() {
@@ -960,6 +969,44 @@ export class Battle {
         a.pos.x -= nx * push * wa; a.pos.z -= nz * push * wa; b.pos.x += nx * push * wb; b.pos.z += nz * push * wb;
       }
     }
+    for (const u of L) this.confine(u.pos, u.radius);
+  }
+  // 障害物と外周から押し出す
+  confine(p, rad) {
+    for (const o of this.obstacles) {
+      const dx = p.x - o.x, dz = p.z - o.z, min = o.r + rad;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < min * min) { const d = Math.sqrt(d2) || 0.001; p.x = o.x + dx / d * min; p.z = o.z + dz / d * min; }
+    }
+    const r = Math.hypot(p.x, p.z);
+    if (r > ARENA_R - rad) p.multiplyScalar((ARENA_R - rad) / r);
+    return p;
+  }
+  // 障害物に向かう動きを、回り込む向きに曲げる（引っかからずに滑るように）
+  steer(u) {
+    const v = u.vel, sp2 = v.x * v.x + v.z * v.z;
+    if (sp2 < 0.01) return;
+    for (const o of this.obstacles) {
+      const dx = o.x - u.pos.x, dz = o.z - u.pos.z;
+      const d = Math.hypot(dx, dz) || 0.001, gap = d - o.r - u.radius;
+      if (gap > 1.4) continue;
+      const nx = dx / d, nz = dz / d, into = v.x * nx + v.z * nz;
+      if (into <= 0) continue;
+      const tx = -nz, tz = nx;
+      let side = v.x * tx + v.z * tz;
+      if (Math.abs(side) < 0.08 * Math.sqrt(sp2)) side = u.id % 2 ? 1 : -1;
+      const k = into * clamp(1 - gap / 1.4, 0, 1), sg = Math.sign(side);
+      v.x += (tx * sg - nx) * k; v.z += (tz * sg - nz) * k;
+    }
+  }
+  // 障害物にさえぎられているか（線分と円の交差）
+  blocked(ax, az, bx, bz) {
+    const vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1e-6;
+    for (const o of this.obstacles) {
+      const t = clamp(((o.x - ax) * vx + (o.z - az) * vz) / L2, 0, 1);
+      if (Math.hypot(ax + vx * t - o.x, az + vz * t - o.z) < o.r * 0.85) return true;
+    }
+    return false;
   }
   nearest(u, team, maxD = Infinity, from = u.pos) {
     let best = null, bd = maxD;
@@ -1016,11 +1063,12 @@ export class Battle {
         if (d < rng) { this.useSkill(u, i); return; }
       }
     }
-    const want = u.form.style === 'melee' ? 1.4 : 7;
+    const los = u.form.style === 'melee' || !this.blocked(u.pos.x, u.pos.z, t.pos.x, t.pos.z);
+    const want = u.form.style === 'melee' || !los ? 1.4 : 7;
     if (d > want) { tmpV.subVectors(t.pos, u.pos).setY(0).normalize(); u.vel.copy(tmpV).multiplyScalar(u.speed()); u.face.copy(tmpV); }
     else if (u.form.style === 'ranged' && d < 3.5) { tmpV.subVectors(u.pos, t.pos).setY(0).normalize(); u.vel.copy(tmpV).multiplyScalar(u.speed() * 0.7); }
     else u.vel.set(0, 0, 0);
-    if (d < (u.form.style === 'melee' ? 2.2 : 11)) this.normalAttack(u, t);
+    if (los && d < (u.form.style === 'melee' ? 2.2 : 11)) this.normalAttack(u, t);
   }
   // ===== 敵AI =====
   enemyAI(u, dt) {
@@ -1037,7 +1085,8 @@ export class Battle {
       if (u.role === 'mob' && Math.random() < 0.5 - 0.3 * D) u.cds.s0 = 4 + Math.random() * 4;
       else { this.enemyAttack(u, t, 'skill'); u.cds.s0 = (u.role === 'boss' ? 6 : 9) * enr + Math.random() * 3; return; }
     }
-    const range = melee ? 1.4 : 8;
+    // 障害物で射線が通らないときは、回り込んで近づく
+    const range = melee ? 1.4 : this.blocked(u.pos.x, u.pos.z, t.pos.x, t.pos.z) ? 1.4 : 8;
     if (d > range) { tmpV.subVectors(t.pos, u.pos).setY(0).normalize(); u.vel.copy(tmpV).multiplyScalar(u.speed() * 0.75); u.face.copy(tmpV); }
     else {
       u.vel.set(0, 0, 0);
@@ -1403,6 +1452,13 @@ export class Battle {
       p.m.position.addScaledVector(p.dir, p.speed * dt);
       p.trailT = (p.trailT || 0) - dt;
       if (p.trailT <= 0) { p.trailT = this.hi ? 0.025 : 0.06; this.fxDot(p.m.position, p.color, p.r * 3.2, 0.22); }
+      const wall = this.obstacles.find((o) => Math.hypot(p.m.position.x - o.x, p.m.position.z - o.z) < o.r + p.r * 0.5);
+      if (wall) {
+        if (!this.isGuest && p.splash) this.areaDamage(p.owner, p.m.position, p.splash, p.act);
+        this.fxBurst(p.m.position, p.color, 8, 2, 0.3);
+        this.projEnd(p.id);
+        continue;
+      }
       if (this.isGuest) { if (p.life <= 0) this.projEnd(p.id); continue; }
       let hit = null;
       for (const e of this.living(p.team === 'ally' ? 'enemy' : 'ally')) {
@@ -1566,6 +1622,7 @@ export class Battle {
       const p = new THREE.Vector3(lead.x + Math.cos(ang) * r, 0, lead.z + Math.sin(ang) * r);
       const R = Math.hypot(p.x, p.z);
       if (R > ARENA_R - 2) p.multiplyScalar((ARENA_R - 2) / R);
+      this.confine(p, 1.6);
       this.later(0.15 * i, () => {
         const spec = buildEnemySpec(e.id, e.L, e.role, e.boost || 0);
         const u = new Unit(this, spec, 'enemy', p);
@@ -1728,6 +1785,16 @@ export class Battle {
     }
     const now = performance.now() / 1000;
     for (const s of this.spinners) { s.rotation.y += s.userData.spin * real; s.position.y = s.userData.y0 + Math.sin(now * 1.5 + s.userData.ph) * 0.25; }
+    // 障害物：動く飾り。操作キャラを手前で隠しているものは透かす
+    if (this.obsView) {
+      this.obsView.tick(now, real);
+      const L = this.leader;
+      this.obstacles.forEach((o, i) => {
+        const dz = o.z - (L?.pos.z ?? 0), dx = Math.abs(o.x - (L?.pos.x ?? 0));
+        const hide = L && L.alive && dz > -0.5 && dz < o.r * 3 + 1.5 && dx < o.r + 1.2;
+        this.obsView.fade(i, hide ? 0.3 : 1, real);
+      });
+    }
     this.rune.rotation.z += real * 0.014;
     const ap = this.ambient.geometry.attributes.position.array;
     for (let i = 1; i < ap.length; i += 3) { ap[i] += real * 0.6; if (ap[i] > 9) ap[i] = 0; }
