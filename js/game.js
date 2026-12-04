@@ -455,11 +455,11 @@ export function buildSpec(state, charId) {
 }
 
 // 敵側
-export function buildEnemySpec(charId, L, role) {
+export function buildEnemySpec(charId, L, role, boost = 0) {
   const ch = CHARS[charId];
   const hpMul = { mob: BAL.HP_MOB, elite: BAL.HP_ELITE, boss: BAL.HP_BOSS }[role];
   return {
-    charId, L, role, base: buildForm(ch, L, {}, hpMul), passives: role === 'mob' ? [] : parseAbility(ch.abilities[0]),
+    charId, L, role, base: buildForm(ch, L, boost ? { ALL: boost } : {}, hpMul), passives: role === 'mob' ? [] : parseAbility(ch.abilities[0]),
     extra: { crit: 0, cdr: 0, gauge: 0, dodge: 0, drain: 0, type: {} }, cardSkills: [], ultCard: null, ultBoost: 0, branch: null,
   };
 }
@@ -482,27 +482,66 @@ export const AREAS = [
     stages: ['塔の入口', '書架の迷宮', '古代の歯車', '光の回廊', '月見の頂', '塔の主'] },
   { key: 'A7', name: '虚ろの深淵', types: ['闇', '霊', '悪', '虚', '反', '毒', '埃'], theme: ['#4a2e6a', '#0a0612'],
     stages: ['黄昏の境界', '亡霊の街', '毒沼の底', '反転世界', '虚無の門', '深淵の主'] },
+  // ---- 第二界：深淵の先。敵はLv上限に達し、エリアを進むごとに能力が底上げされる ----
+  // 第二界は「タイプのどれか」または族・勢力・世界線で出てくるキャラを選ぶ（同じキャラが複数のエリアに出てもよい）
+  { key: 'A8', world: 2, name: '珊瑚の楽園', types: ['水'], tribes: ['クマノミ', 'ジンベエザメ', 'サメ'], theme: ['#1f8a8f', '#06201f'],
+    stages: ['虹色の礁', 'イソギンチャクの森', '群れ泳ぐ入江', '真珠の洞', '潮騒の回廊', '楽園の主'] },
+  { key: 'A9', world: 2, name: '海軍の軍港', types: [], factions: ['クミ海軍', 'カーナ海軍', 'クドミ海軍'], theme: ['#3d5f86', '#0a1424'],
+    stages: ['桟橋の哨戒', '弾薬庫の裏', '造船ドック', '旗艦の甲板', '提督の司令室', '軍港の主'] },
+  { key: 'A10', world: 2, name: '雷鳴の荒野', types: ['電'], theme: ['#8a7a22', '#1c1806'],
+    stages: ['帯電する砂丘', '避雷針の墓標', '稲妻の裂け目', '放電の平原', '雷雲の真下', '荒野の主'] },
+  { key: 'A11', world: 2, name: '紅蓮の火口', types: ['炎', '地', '岩', '闘', '竜'], theme: ['#a3321e', '#2a0a06'],
+    stages: ['灼熱の参道', '黒曜石の谷', '火竜の巣', '煮えたぎる湖', '大噴火の中心', '火口の主'] },
+  { key: 'A12', world: 2, name: '永久凍土の城', types: ['氷', '鋼'], theme: ['#4a6fb4', '#0a1028'],
+    stages: ['氷柱の城門', '凍れる謁見の間', '鋼鉄の兵舎', '霜の図書室', '玉座への階段', '凍土の主'] },
+  { key: 'A13', world: 2, name: 'お菓子の国', types: ['食', '花'], worlds: ['飴', '菓'], theme: ['#c0508a', '#2c0c1e'],
+    stages: ['綿あめの雲道', 'クッキーの街並み', 'チョコの滝', 'ゼリーの湖', 'ケーキの宮殿', 'お菓子の国の主'] },
+  { key: 'A14', world: 2, name: '幻想の妖精郷', types: ['妖'], theme: ['#3f8f86', '#071f1c'],
+    stages: ['蛍の小道', 'ささやく樹海', '月光の花園', '夢見の湖畔', '女王の聖樹', '妖精郷の主'] },
+  { key: 'A15', world: 2, name: '零峰の雪嶺', types: [], factions: ['零峰'], worlds: ['零', '零EX', '零IF'], theme: ['#6a7fa8', '#0e1424'],
+    stages: ['雪原のふもと', '吹きさらしの尾根', '氷河のクレバス', '山小屋の灯', '頂への氷壁', '雪嶺の主'] },
+  { key: 'A16', world: 2, name: '賢者の大図書館', types: ['賢', '古', '超'], theme: ['#9a7a3a', '#20170a'],
+    stages: ['禁書の閲覧室', '浮遊する書架', '時計仕掛けの書庫', '星図の天井', '賢者の書斎', '図書館の主'] },
+  { key: 'A17', world: 2, name: '天空の浮島', types: ['飛'], theme: ['#5a8ac8', '#0c1630'],
+    stages: ['雲の桟橋', '風車の浮島', '渡り鳥の空路', '空中庭園', '嵐の目', '浮島の主'] },
+  { key: 'A18', world: 2, name: '光と月の神殿', types: ['光', '月', '虹', '超'], theme: ['#b49a4a', '#221c08'],
+    stages: ['白亜の参道', '日輪の間', '月影の間', '虹のステンドグラス', '神託の祭壇', '神殿の主'] },
+  { key: 'A19', world: 2, name: '亡霊の古城', types: ['霊', '闇', '悪', '毒'], theme: ['#4a6a4e', '#081208'],
+    stages: ['霧の跳ね橋', 'さまよう回廊', '呪われた舞踏会', '地下の霊廟', '血月の塔', '古城の主'] },
+  { key: 'A20', world: 2, name: '全界の果て', types: ['*'], theme: ['#8a2a4a', '#1a0610'],
+    stages: ['世界線の綻び', '交わる記憶', '色を失った街', '軌跡の残響', '最果ての門', '全界の主'] },
 ];
+export const WORLDS = { 1: '第一界', 2: '第二界' };
 const power = (c) => c.rank * 100 + (c.H + c.A + c.B + c.C + c.D + c.S) / 10;
 
 export const STAGES = [];
 (() => {
   const all = PLAYABLE.map((id) => CHARS[id]).filter((c) => !c.id.startsWith('EV') && !/\[/.test(c.id));
-  // 1キャラ1エリア：1つ目のタイプで決め、どこにも当てはまらなければ2つ目以降、それでもなければ草原
-  const areaOf = (c) => { for (const t of c.types) { const i = AREAS.findIndex((a) => a.types.includes(t)); if (i >= 0) return i; } return 0; };
+  const W1 = AREAS.filter((a) => !a.world || a.world === 1);
+  // 第一界は1キャラ1エリア：1つ目のタイプで決め、どこにも当てはまらなければ2つ目以降、それでもなければ草原
+  const areaOf = (c) => { for (const t of c.types) { const i = W1.findIndex((a) => a.types.includes(t)); if (i >= 0) return i; } return 0; };
   const pools = AREAS.map(() => []);
   for (const c of all) pools[areaOf(c)].push(c);
+  // 第二界はタイプ・族・勢力・世界線のどれかが合うキャラ
+  AREAS.forEach((a, ai) => {
+    if (a.world !== 2) return;
+    pools[ai] = all.filter((c) => a.types.includes('*') || c.types.some((t) => a.types.includes(t)) || a.tribes?.includes(c.tribe) || a.factions?.includes(c.faction) || a.worlds?.includes(c.world));
+  });
   for (const p of pools) p.sort((a, b) => power(a) - power(b) || (a.id < b.id ? -1 : 1));
-  const total = AREAS.reduce((n, a) => n + a.stages.length, 0);
+  // 第一界のLv（2→95）は従来どおり。第二界はLv96から上限100へ、その後は能力の底上げ（boost）で強くなる
+  const total = W1.reduce((n, a) => n + a.stages.length, 0);
+  const total2 = AREAS.filter((a) => a.world === 2).reduce((n, a) => n + a.stages.length, 0);
   const used = new Set();
-  let idx = 0;
+  let idx = 0, k2 = 0;
   AREAS.forEach((area, ai) => {
     const pool = pools[ai].length >= 4 ? pools[ai] : [...pools[ai], ...pools[0]];
     area.stages.forEach((name, j) => {
       const last = j === area.stages.length - 1;
-      const t = idx / Math.max(1, total - 1);
-      // ボス：進むほど強いキャラ。エリアの主はひと回り強い。同じキャラは二度ボスにしない
-      const q = Math.min(1, 0.15 + t * 0.7 + (last ? 0.15 : 0));
+      const w2 = area.world === 2;
+      const t = w2 ? Math.min(1, idx / Math.max(1, total - 1)) : idx / Math.max(1, total - 1);
+      const t2 = w2 ? k2 / Math.max(1, total2 - 1) : 0;
+      // ボス：進むほど強いキャラ。エリアの主はひと回り強い。同じキャラは二度ボスにしない（第二界は第一界のボスとも重ならないよう努める）
+      const q = w2 ? Math.min(1, 0.35 + (j / (area.stages.length - 1)) * 0.5 + t2 * 0.15) : Math.min(1, 0.15 + t * 0.7 + (last ? 0.15 : 0));
       const want = Math.round(q * (pool.length - 1));
       const cand = pool.map((c, i) => [c, Math.abs(i - want)]).filter(([c]) => !used.has(c.id)).sort((a, b) => a[1] - b[1]);
       const boss = (cand[0] || [pool[want]])[0];
@@ -510,11 +549,13 @@ export const STAGES = [];
       let mobs = pool.filter((c) => c.id !== boss.id && c.rank <= Math.max(4, boss.rank - 1));
       if (mobs.length < 3) mobs = pool.filter((c) => c.id !== boss.id).slice(0, Math.max(3, Math.ceil(pool.length / 2)));
       STAGES.push({
-        id: `${area.key}-${j + 1}`, idx, area: ai, num: `${ai + 1}-${j + 1}`,
+        id: `${area.key}-${j + 1}`, idx, area: ai, num: `${ai + 1}-${j + 1}`, world: area.world || 1,
         chapterKey: area.key, chapterName: area.name, theme: area.theme, name,
-        lv: Math.min(95, Math.round(2 + t * 93)), boss: boss.id, mobs: mobs.map((c) => c.id), isVS: last,
+        lv: w2 ? Math.min(100, 96 + Math.floor(k2 / 3)) : Math.min(95, Math.round(2 + t * 93)),
+        boost: w2 ? Math.round((0.05 + t2 * 1.75) * 100) / 100 : 0,
+        boss: boss.id, mobs: mobs.map((c) => c.id), isVS: last,
       });
-      idx++;
+      idx++; if (w2) k2++;
     });
   });
   // イベント：季節の軌跡（EVキャラが相手の高難易度）
@@ -537,16 +578,18 @@ for (const s of STAGES) {
 export function stageWaves(stage, hard) {
   const r = mulberry32(hashStr(stage.id + (hard ? 'h' : 'n')));
   const lv = Math.min(100, stage.lv + (hard ? 18 : 0));
+  // Lv上限を超える分（HARD・第二界）は能力の底上げに回す
+  const boost = (stage.boost || 0) + (hard ? Math.max(0, stage.lv + 18 - 100) * 0.04 + (stage.world === 2 ? 0.3 : 0) : 0);
   const pickMob = () => stage.mobs[Math.floor(r() * stage.mobs.length)];
   const waves = [];
   const n = [3, 4, 2];
   for (let w = 0; w < 3; w++) {
     const list = [];
-    for (let i = 0; i < n[w] + (hard ? 1 : 0); i++) list.push({ id: pickMob(), L: Math.max(1, lv - 3 + Math.floor(r() * 3)), role: w === 1 && i === 0 ? 'elite' : 'mob' });
-    if (w === 2) list.unshift({ id: stage.boss, L: lv + 2, role: 'boss' });
+    for (let i = 0; i < n[w] + (hard ? 1 : 0); i++) list.push({ id: pickMob(), L: Math.max(1, lv - 3 + Math.floor(r() * 3)), role: w === 1 && i === 0 ? 'elite' : 'mob', boost });
+    if (w === 2) list.unshift({ id: stage.boss, L: lv + 2, role: 'boss', boost });
     waves.push(list);
   }
-  return { waves, hard, lv };
+  return { waves, hard, lv, boost };
 }
 export function stageRewards(stage, hard) {
   const k = stage.idx + 1;
@@ -557,6 +600,38 @@ export function stageRewards(stage, hard) {
     firstGems: hard ? 200 : 100,
   };
 }
+// ===== 戦力（総合力）=====
+// 実数値に、カード・特性・凸・分岐・技の強さを掛け合わせた目安の数値。戦闘の計算そのものではない
+const statScore = (st) => st.H * 0.8 + Math.max(st.A, st.C) * 2.4 + Math.min(st.A, st.C) * 0.6 + (st.B + st.D) * 1.1 + st.S * 0.9;
+export function specPower(sp) {
+  let p = statScore(sp.base.stats);
+  const e = sp.extra || {};
+  const typeSum = Object.values(e.type || {}).reduce((a, b) => a + b, 0);
+  let m = 1 + (e.crit || 0) * 1.2 + (e.cdr || 0) * 0.8 + (e.dodge || 0) + (e.drain || 0) * 0.5 + typeSum * 0.25
+    + (e.dmgUp || 0) + (e.cut || 0) * 0.8 + (e.revive ? 0.12 : 0) + (e.ultMul || 0) * 0.2 + (e.startGauge ? 0.04 : 0)
+    + (sp.ultBoost || 0) * 0.25 + (sp.dream ? 0.06 : 0) + (sp.passives?.length || 0) * 0.03;
+  for (const a of sp.cardSkills || []) if (a) m += 0.04 + (a.power * (a.hits || 1)) / 100 * 0.05;
+  if (sp.ultCard) m += 0.05 + sp.ultCard.power / 100 * 0.04;
+  if (sp.branch) {
+    p += Math.max(0, statScore(sp.branch.form.stats) - p) * 0.4;
+    m += 0.06 + ((sp.branch.path?.length || 1) - 1) * 0.03 + (sp.branch.ex ? 0.05 : 0);
+  }
+  return Math.round(p * m * 10);
+}
+// 育成・装備なしのキャラの戦力（推奨戦力の計算に使う）
+export const basePower = (ch, L, boost = 0) => Math.round(statScore(calcStats(ch, L, boost ? { ALL: boost } : {})) * 10);
+// ステージの推奨戦力（3人の合計の目安）：標準的な能力のキャラが敵と同じLv・底上げで3人いるときの戦力
+const STD_CH = { H: 90, A: 95, B: 85, C: 95, D: 85, S: 90 };
+const recCache = new Map();
+export function stagePower(stage, hard) {
+  const key = stage.id + (hard ? 'h' : 'n');
+  if (!recCache.has(key)) {
+    const w = stageWaves(stage, hard);
+    recCache.set(key, Math.round(basePower(STD_CH, w.lv, w.boost) * 3 * 0.85 * (stage.isVS ? 1.1 : 1) / 10) * 10);
+  }
+  return recCache.get(key);
+}
+
 // 高難易度ボス(初回)で確定入手できる分岐カード：ガチャ無しでも分岐を手に入れられる
 export function hardFirstClearBranch(stage) {
   const bossFam = Object.entries(FAMILY).find(([p, t]) => p === stage.boss || t.includes(stage.boss));

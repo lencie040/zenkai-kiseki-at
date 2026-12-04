@@ -1197,7 +1197,7 @@ export class Battle {
       const R = Math.hypot(p.x, p.z);
       if (R > ARENA_R - 2) p.multiplyScalar((ARENA_R - 2) / R);
       this.later(0.15 * i, () => {
-        const spec = buildEnemySpec(e.id, e.L, e.role);
+        const spec = buildEnemySpec(e.id, e.L, e.role, e.boost || 0);
         const u = new Unit(this, spec, 'enemy', p);
         u.cds.atk = 1 + Math.random(); u.cds.s0 = 3 + Math.random() * 3; u.cds.ult = 8;
         this.units.push(u);

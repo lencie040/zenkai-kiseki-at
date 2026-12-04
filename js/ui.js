@@ -2,7 +2,7 @@
 import {
   CHARS, PLAYABLE, FAMILY, CARDS, MOVES, CHAPTERS, STAGES, STAT_KEYS, STAT_NAMES, CARD_KIND_NAME, TYPES,
   boardFor, boardEffects, nodeLabel, calcStats, expToNext, buildSpec, canEquip, cardDesc, cardMaxLv, cardLvCost,
-  AREAS, stageWaves, stageRewards, innateMove, defaultUltMove, parseAbility,
+  AREAS, WORLDS, specPower, stagePower, stageWaves, stageRewards, innateMove, defaultUltMove, parseAbility,
  branchPath, DUP_MAX, DUP_STEPS, dupCost,
 } from './game.js';
 import * as SV from './save.js';
@@ -26,6 +26,12 @@ const rankBadge = (n) => `<span class="rankb">RANK <b>${n}</b></span>`;
 const ico = (k) => `<span class="i-item">${itemIcon(k)}</span>`;
 const scenery = (key) => `--scene:url('${new URL('../img/scenes/' + key + '.webp', import.meta.url)}')`;
 const MAT_KEYS = Object.keys(SV.MAT_NAMES);
+// 戦力（総合力）：カード・ボード・凸・分岐を含めた目安
+const powerOf = (id) => (S().chars[id] ? specPower(buildSpec(S(), id)) : 0);
+const partyPower = () => S().party.reduce((n, id) => n + powerOf(id), 0);
+const powerBadge = (v, cls = '') => `<span class="pw ${cls}"><i>戦力</i><b>${fmt(v)}</b></span>`;
+// 推奨戦力との比較：足りていれば緑、少し足りなければ黄、大きく足りなければ赤
+const powerJudge = (have, need) => (have >= need ? 'ok' : have >= need * 0.8 ? 'near' : 'low');
 // キャラのタイプから、そのキャラが暮らしていそうなエリアの風景を選ぶ
 const homeArea = (c) => (AREAS.find((a) => a.types.includes(c.types[0])) || AREAS.find((a) => c.types.some((t) => a.types.includes(t))) || { key: 'A6' }).key;
 
@@ -147,7 +153,7 @@ function home() {
         <div class="hero-no">No.${esc(lead.id)} ${tierStars(lead.id)}</div>
         <div class="hero-name">${esc(lead.name)}</div>
         <div>${typeChips(lead.types)} ${rankBadge(lead.rank)}</div>
-        <div class="hero-lv">Lv <b>${s.chars[lead.id].lv}</b></div>
+        <div class="hero-lv">Lv <b>${s.chars[lead.id].lv}</b> ${powerBadge(partyPower(), 'party')}</div>
         <div class="party-mini">${s.party.map((id, i) => `<div class="pmini ${i === 0 ? 'lead' : ''}">${portraitHTML(CHARS[id], 'mini')}</div>`).join('')}</div>
         ${next ? `<div class="next-stage"><b>NEXT</b> ${esc(next.chapterName)} ${esc(next.num || '')}「${esc(next.name)}」</div>` : ''}
         <div class="row">
@@ -188,28 +194,60 @@ function stageUnlocked(st) {
   return !!S().stages[prev.id]?.n;
 }
 const starsOf = (n) => `<span class="stars">${[0, 1, 2].map((i) => `<i class="${n > i ? 'on' : ''}">★</i>`).join('')}</span>`;
+// 開いているエリア（null なら「次に挑むステージ」のエリア）
+let openArea = null;
+const nextStage = () => STAGES.find((st) => !S().stages[st.id]?.n && stageUnlocked(st));
+function nextRecHTML() {
+  const nx = nextStage();
+  if (!nx) return '';
+  const need = stagePower(nx, false), have = partyPower();
+  return `<small class="rec ${powerJudge(have, need)}">次 ${esc(nx.num || '')}「${esc(nx.name)}」推奨 ${fmt(need)}</small>`;
+}
 function stages() {
   const s = S();
-  page(pageTitle('stages', 'ステージ選択', '全界のエリアを巡り、各地の主を倒そう') + CHAPTERS.map((ch) => {
+  const have = partyPower();
+  const nx = nextStage();
+  const open = openArea ?? nx?.chapterKey ?? CHAPTERS[0].key;
+  let lastWorld = 0;
+  page(pageTitle('stages', 'ステージ選択', '全界のエリアを巡り、各地の主を倒そう') + `<div class="party-total glass sm"><span>編成の総戦力</span><b>${fmt(have)}</b><button class="btn sm" data-go="party">編成</button></div>` + CHAPTERS.map((ch) => {
     const col = ch.event ? '#ff5a9a' : ch.color;
     const done = ch.stages.filter((st) => s.stages[st.id]?.n).length;
-    return `<section class="chapter" style="${scenery(ch.key)};--cc:${col}">
-      <div class="ch-head"><div class="ch-season">${ch.event ? 'EVENT' : `AREA ${ch.no}`}</div><h2>${esc(ch.name)}</h2><div class="ch-prog">${done}/${ch.stages.length}</div></div>
-      <div class="stage-list">${ch.stages.map((st) => {
-        const rec = s.stages[st.id] || {};
+    const unlocked = ch.stages.some((st) => stageUnlocked(st));
+    const isOpen = ch.key === open;
+    const w = ch.stages[0].world || 1;
+    let sep = '';
+    if (!ch.event && w !== lastWorld) { lastWorld = w; sep = `<div class="world-sep"><span>${WORLDS[w]}</span>${w === 2 ? '<small>敵はLv上限に達し、エリアを進むごとに能力が底上げされる</small>' : ''}</div>`; }
+    if (ch.event && lastWorld !== -1) { lastWorld = -1; sep = '<div class="world-sep ev"><span>イベント</span></div>'; }
+    const rec = stagePower(ch.stages[ch.stages.length - 1], false);
+    return `${sep}<section class="chapter ${isOpen ? 'open' : ''} ${unlocked ? '' : 'locked'} ${done === ch.stages.length ? 'done' : ''}" style="${scenery(ch.key)};--cc:${col}">
+      <div class="ch-head clickable" data-area="${ch.key}"><div class="ch-season">${ch.event ? 'EVENT' : `AREA ${ch.no}`}</div><h2>${esc(ch.name)}</h2>
+        <div class="ch-meta">${unlocked ? `主の推奨戦力 <b class="${powerJudge(have, rec)}">${fmt(rec)}</b>` : '<span class="lock" role="img" aria-label="未解放"></span> 未解放'}</div>
+        <div class="ch-prog">${done}/${ch.stages.length}</div><i class="ch-arrow" aria-hidden="true"></i></div>
+      ${isOpen ? `<div class="stage-list">${ch.stages.map((st) => {
+        const r = s.stages[st.id] || {};
         const un = stageUnlocked(st);
         const boss = CHARS[st.boss];
-        return `<div class="stage ${un ? '' : 'locked'} ${rec.n ? 'cleared' : ''}">
+        const need = stagePower(st, false);
+        return `<div class="stage ${un ? '' : 'locked'} ${r.n ? 'cleared' : ''}">
           <div class="st-boss">${portraitHTML(boss, 'mini')}${st.isVS ? '<span class="vs">VS</span>' : ''}</div>
           <div class="st-info"><div class="st-name">${st.num ? `<small>${st.num}</small> ` : ''}${esc(st.name)}</div>
-            <div class="st-sub">推奨Lv<b>${st.lv}</b> ・ BOSS ${esc(boss.name)} ${typeChips(boss.types)}</div>
-            <div class="st-stars"><span>NORMAL ${starsOf(rec.n || 0)}</span><span class="hd">HARD ${starsOf(rec.h || 0)}</span></div></div>
+            <div class="st-sub">推奨戦力 <b class="${powerJudge(have, need)}">${fmt(need)}</b> ・ 敵Lv${st.lv}${st.boost ? `<span class="boost">+${Math.round(st.boost * 100)}%</span>` : ''} ・ BOSS ${esc(boss.name)} ${typeChips(boss.types)}</div>
+            <div class="st-stars"><span>NORMAL ${starsOf(r.n || 0)}</span><span class="hd">HARD ${starsOf(r.h || 0)}</span></div></div>
           <div class="st-btns">${un ? `<button class="btn primary sm" data-stage="${st.id}">挑戦</button>
-            ${rec.n ? `<button class="btn danger sm" data-stage="${st.id}" data-hard="1">HARD</button>` : ''}` : '<span class="lock" role="img" aria-label="未解放"></span>'}</div>
+            ${r.n ? `<button class="btn danger sm" data-stage="${st.id}" data-hard="1">HARD</button>` : ''}` : '<span class="lock" role="img" aria-label="未解放"></span>'}</div>
         </div>`;
-      }).join('')}</div></section>`;
+      }).join('')}</div>` : ''}</section>`;
   }).join(''));
   app.querySelectorAll('[data-stage]').forEach((b) => (b.onclick = () => preBattle(STAGES.find((x) => x.id === b.dataset.stage), !!b.dataset.hard)));
+  app.querySelectorAll('[data-area]').forEach((h) => (h.onclick = () => {
+    const k = h.dataset.area;
+    openArea = open === k ? '' : k;
+    const y = h.getBoundingClientRect().top;
+    stages();
+    // 開いたエリアの見出しが画面上の同じ位置に来るようにする
+    const nh = app.querySelector(`[data-area="${k}"]`);
+    if (nh) window.scrollBy(0, nh.getBoundingClientRect().top - y);
+  }));
 }
 
 function preBattle(st, hard) {
@@ -219,11 +257,13 @@ function preBattle(st, hard) {
   const boss = CHARS[st.boss];
   const m = modal(`<div style="${scenery(st.chapterKey)}" class="pb-head ${hard ? 'hard' : ''}"><div class="pb-boss">${portraitHTML(boss, 'big')}</div>
       <div><div class="pb-tag">${hard ? 'HARD' : 'NORMAL'}</div><h2>${esc(st.name)}</h2>
-      <div>敵Lv ${w.lv} 前後 ・ 3WAVE</div><div>BOSS <b>${esc(boss.name)}</b> ${typeChips(boss.types)}</div></div></div>
+      <div>敵Lv ${w.lv} 前後${w.boost ? `（能力+${Math.round(w.boost * 100)}%）` : ''} ・ 3WAVE</div><div>BOSS <b>${esc(boss.name)}</b> ${typeChips(boss.types)}</div></div></div>
+    <div class="pb-power ${powerJudge(partyPower(), stagePower(st, hard))}"><div><small>総戦力</small><b>${fmt(partyPower())}</b></div><div class="vs-mark">VS</div><div><small>推奨戦力</small><b>${fmt(stagePower(st, hard))}</b></div>
+      <p>${{ ok: '戦力は十分です', near: '少し戦力が足りません。立ち回りでカバーしよう', low: '戦力が大きく足りません。育成・カード編成をしてから挑もう' }[powerJudge(partyPower(), stagePower(st, hard))]}</p></div>
     <h3>出撃メンバー</h3>
     <div class="party-confirm">${s.party.map((id, i) => {
       const sp = buildSpec(s, id);
-      return `<div class="pc">${portraitHTML(CHARS[id], 'mini')}<div class="pc-i"><b>${esc(CHARS[id].name)}</b> <small>${i === 0 ? '操作' : 'AI'}</small><br>Lv${s.chars[id].lv} ・ HP${fmt(sp.base.maxHp)} ${typeChips(CHARS[id].types)}<br>${sp.branch ? `<span class="brtag">${kindIcon('branch')}分岐→${(sp.branch.path || [sp.branch]).map((p) => esc(p.form.ch.name)).join('→')}</span>` : '<span class="muted small">分岐カード未装備</span>'}</div></div>`;
+      return `<div class="pc">${portraitHTML(CHARS[id], 'mini')}<div class="pc-i"><b>${esc(CHARS[id].name)}</b> <small>${i === 0 ? '操作' : 'AI'}</small><br>Lv${s.chars[id].lv} ・ 戦力${fmt(specPower(sp))} ${typeChips(CHARS[id].types)}<br>${sp.branch ? `<span class="brtag">${kindIcon('branch')}分岐→${(sp.branch.path || [sp.branch]).map((p) => esc(p.form.ch.name)).join('→')}</span>` : '<span class="muted small">分岐カード未装備</span>'}</div></div>`;
     }).join('')}</div>
     <div class="rewards"><span class="muted small">報酬</span>${rewardHTML({ coin: rw.coin, s: rw.s, m: rw.m, l: rw.l, ink: rw.ink })}<span class="cost">${ico('exp')}${fmt(rw.exp)}</span></div>
     <div class="rewards"><span class="muted small">初回</span>${rewardHTML({ gems: rw.firstGems })}${hard && st.isVS ? `<span class="cost">${kindIcon('branch')}分岐カード確定</span>` : ''}</div>
@@ -297,8 +337,9 @@ function party() {
     <div class="party-slots">${[0, 1, 2].map((i) => {
       const id = s.party[i];
       return `<div class="pslot clickable ${partySel === i ? 'sel' : ''}" data-ps="${i}"><div class="ps-no">${i === 0 ? 'LEADER・操作' : `AI ${i}`}</div>
-        ${id ? `${portraitHTML(CHARS[id], 'mid')}<div class="ps-name">${esc(CHARS[id].name)}</div><div class="muted small">Lv${s.chars[id].lv} ${typeChips(CHARS[id].types)}</div>` : '<div class="empty">＋</div>'}</div>`;
+        ${id ? `${portraitHTML(CHARS[id], 'mid')}<div class="ps-name">${esc(CHARS[id].name)}</div><div class="muted small">Lv${s.chars[id].lv} ${typeChips(CHARS[id].types)}</div><div class="ps-pw">${powerBadge(powerOf(id))}</div>` : '<div class="empty">＋</div>'}</div>`;
     }).join('')}</div>
+    <div class="party-total glass"><span>編成の総戦力</span><b>${fmt(partyPower())}</b>${nextRecHTML()}</div>
     <div class="filters"><input type="search" id="pq" placeholder="名前で検索" value="${esc(partyQ)}"></div>
     <div class="char-grid">${owned.map((id) => charCell(id, s.party.includes(id) ? 'inparty' : '', `data-pc="${id}"`)).join('')}</div>`);
   app.querySelectorAll('[data-ps]').forEach((el) => (el.onclick = () => { partySel = Number(el.dataset.ps); party(); }));
@@ -318,7 +359,7 @@ function party() {
 function charCell(id, cls, attrs) {
   const c = CHARS[id], cs = S().chars[id];
   return `<div class="cg clickable ${cls} t${tierOf(id)}" ${attrs} style="--tc:${typeColor(c.types[0])}">${portraitHTML(c, 'mid')}
-    <div class="cg-n">${esc(c.name)}</div><div class="cg-lv">${cs ? `Lv${cs.lv}` : '未所持'} ${tierStars(id)}</div>
+    <div class="cg-n">${esc(c.name)}</div><div class="cg-lv">${cs ? `Lv${cs.lv}` : '未所持'} ${tierStars(id)}</div>${cs ? `<div class="cg-pw">${fmt(powerOf(id))}</div>` : ''}
     <div class="cg-types">${c.types.map((t) => `<i style="background:${typeColor(t)}" title="${esc(t)}"></i>`).join('')}</div>
     ${FAMILY[id] ? `<span class="brmark" title="世界線分岐あり">${kindIcon('branch')}</span>` : ''}${cs?.dup ? `<span class="dupmark ${cs.dup >= DUP_MAX ? 'max' : ''}">${dupLabel(cs.dup)}</span>` : ''}</div>`;
 }
@@ -338,10 +379,12 @@ function chars() {
     if (CF.branch && !FAMILY[id]) return false;
     return true;
   });
+  const pw = {};
   const sorters = {
     no: (a, b) => (CHARS[a].no ?? 1e9) - (CHARS[b].no ?? 1e9) || a.localeCompare(b),
     rank: (a, b) => CHARS[b].rank - CHARS[a].rank,
     lv: (a, b) => (s.chars[b]?.lv || 0) - (s.chars[a]?.lv || 0),
+    power: (a, b) => (pw[b] ??= powerOf(b)) - (pw[a] ??= powerOf(a)),
     total: (a, b) => STAT_KEYS.reduce((t, k) => t + CHARS[b][k] - CHARS[a][k], 0),
   };
   list.sort(sorters[CF.sort]);
@@ -354,7 +397,7 @@ function chars() {
       <input type="search" id="cq" placeholder="名前・番号で検索" value="${esc(CF.q)}">
       <select id="ct"><option value="">全タイプ</option>${usedTypes.map((t) => `<option ${CF.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <select id="cr"><option value="">全レア</option>${[3, 2, 1].map((t) => `<option value="${t}" ${CF.tier == t ? 'selected' : ''}>${'★'.repeat(t)}</option>`).join('')}</select>
-      <select id="cs">${[['no', '番号順'], ['rank', 'ランク順'], ['lv', 'Lv順'], ['total', '合計種族値順']].map(([k, n]) => `<option value="${k}" ${CF.sort === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <select id="cs">${[['no', '番号順'], ['power', '戦力順'], ['rank', 'ランク順'], ['lv', 'Lv順'], ['total', '合計種族値順']].map(([k, n]) => `<option value="${k}" ${CF.sort === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <label class="chk"><input type="checkbox" id="cb" ${CF.branch ? 'checked' : ''}>分岐ありのみ</label>
     </div>
     <p class="muted small">${total}体${total > list.length ? `（${list.length}体まで表示）` : ''}</p>
@@ -444,7 +487,7 @@ function charDetail(id) {
   page(`<button class="btn sm ghost" data-go="chars">← 一覧</button>
     <section class="cd-head" style="${scenery(homeArea(c))};--c1:${c1};--c2:${c2};--tc:${typeColor(c.types[0])}"><div class="cd-pt"><div class="cd-ring">${magicCircle(typeColor(c.types[0]))}</div>${portraitHTML(c, 'big')}</div>
       <div class="cd-info"><div class="cd-no">No.${esc(c.id)} ${tierStars(id)}</div><h2>${esc(c.name)}</h2><div>${typeChips(c.types)} ${rankBadge(c.rank)}</div>
-      ${owned ? `<div class="cd-lv">Lv <b>${cs.lv}</b> ・ ボード ${cs.board}/${boardFor(c).length}${cs.dup ? ` ・ <span class="dupb ${cs.dup >= DUP_MAX ? 'max' : ''}">${dupLabel(cs.dup)}</span>` : ''}</div>` : '<div class="muted">未所持（ガチャ・ステージ初回クリア・交換所で入手）</div>'}</div></section>
+      ${owned ? `<div class="cd-pw">${powerBadge(powerOf(id), 'big')}</div><div class="cd-lv">Lv <b>${cs.lv}</b> ・ ボード ${cs.board}/${boardFor(c).length}${cs.dup ? ` ・ <span class="dupb ${cs.dup >= DUP_MAX ? 'max' : ''}">${dupLabel(cs.dup)}</span>` : ''}</div>` : '<div class="muted">未所持（ガチャ・ステージ初回クリア・交換所で入手）</div>'}</div></section>
     <div class="tabs">${tabs.map((t) => `<button class="${detailTab === t ? 'on' : ''}" data-dt="${t}">${tabName[t]}</button>`).join('')}</div>
     <section class="cd-body">${body}</section>`);
   app.querySelectorAll('[data-dt]').forEach((b) => (b.onclick = () => { detailTab = b.dataset.dt; charDetail(id); }));
