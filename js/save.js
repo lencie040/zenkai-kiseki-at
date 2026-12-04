@@ -383,7 +383,9 @@ export function rewardText(r) {
 export function claimableCount() { return MISSIONS.filter((m) => !missionClaimed(m) && missionProgress(m) >= m.goal).length; }
 
 // ===== バトル結果 =====
-export function applyBattleResult(stage, hard, result) {
+// opt.party：経験値を渡すキャラ（協力プレイでは自分が連れて行ったキャラだけ）
+// opt.noRecord：クリア記録を付けない（まだ解放していないステージを協力プレイで遊んだとき）
+export function applyBattleResult(stage, hard, result, opt = {}) {
   const out = { exp: 0, ups: {}, drops: [], first: false };
   if (!result.win) {
     // 負けても少しだけ報酬
@@ -391,13 +393,13 @@ export function applyBattleResult(stage, hard, result) {
     return out;
   }
   const rw = stageRewards(stage, hard);
-  const rec = (S.stages[stage.id] ||= { n: null, h: null });
+  const rec = opt.noRecord ? { n: 1, h: 1 } : (S.stages[stage.id] ||= { n: null, h: null });
   const key = hard ? 'h' : 'n';
   const firstClear = !rec[key];
   rec[key] = Math.max(rec[key] || 0, result.stars);
   addMats({ coin: rw.coin, s: rw.s, m: rw.m, l: rw.l, crystal: rw.crystal, ink: rw.ink });
   out.mats = rw;
-  for (const id of S.party) out.ups[id] = giveExp(id, rw.exp);
+  for (const id of opt.party || S.party) if (S.chars[id]) out.ups[id] = giveExp(id, rw.exp);
   out.exp = rw.exp;
   if (firstClear) {
     out.first = true;

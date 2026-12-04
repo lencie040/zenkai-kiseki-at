@@ -811,3 +811,44 @@ textarea { width: 100%; font-family: monospace; }
 .ch-arrow { position: absolute; right: 3%; bottom: 14px; width: 10px; height: 10px; border-right: 2px solid #fff8; border-bottom: 2px solid #fff8; transform: rotate(45deg); transition: transform .2s; }
 .chapter.open .ch-arrow { transform: rotate(-135deg); bottom: 9px; }
 .chapter.open .stage-list { animation: fade .25s; }
+
+/* ===== 協力プレイ ===== */
+.coop-tile { border-color: #ff8ae099; background: linear-gradient(160deg, #3a1f4ae6, var(--panel)); }
+.coop-tile .ico { color: #ff9be0; }
+.coop-lobby.disabled { opacity: .45; pointer-events: none; }
+.coop-setup input, .coop-lobby input, .coop-lobby select, .coop-members + .party-total + section select { min-width: 0; }
+.opt input:not([type=range]):not([type=checkbox]), .opt select { width: min(60%, 320px); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: #0b1a33; }
+.coop-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 16px 0 8px; align-items: stretch; }
+.coop-join { display: flex; gap: 8px; }
+.coop-join input { flex: 1; min-width: 0; text-align: center; font: 400 1.2rem var(--display); letter-spacing: .25em; text-transform: uppercase; border-radius: 8px; border: 1px solid #f4d59588; background: #0b1a33; }
+.coop-note li { margin: 4px 0; line-height: 1.6; }
+.coop-code { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 16px; margin: 6px 0 12px; border-color: #ff8ae077; background: linear-gradient(90deg, #3a1f4af0, #13233dd9); }
+.coop-code span { font-size: .8rem; color: #ffc9ef; letter-spacing: .12em; }
+.coop-code b { font: 400 2rem var(--display); letter-spacing: .3em; color: #fff; text-shadow: 0 0 16px #ff8ae0aa; }
+.coop-members { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 10px; }
+.cm-slot { position: relative; display: grid; justify-items: center; gap: 3px; padding: 10px 6px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); text-align: center; animation: riseIn .4s backwards; }
+.cm-slot.me { border-color: var(--gold); box-shadow: 0 0 14px #ffd34f44; }
+.cm-slot.ai { opacity: .8; border-style: dashed; }
+.cm-slot.empty { place-content: center; min-height: 150px; border-style: dashed; color: var(--muted); }
+.cm-slot .portrait.mid { width: 72%; }
+.cm-host { position: absolute; top: 6px; left: 6px; font-size: .6rem; font-weight: 900; padding: 1px 6px; border-radius: 4px; background: linear-gradient(135deg, #ff8ae0, #7a8cff); color: #fff; }
+.cm-name { font-weight: 900; font-size: .9rem; } .cm-name small { margin-left: 4px; font-size: .62rem; color: var(--gold); }
+.cm-char { font-size: .72rem; color: var(--muted); }
+.cm-wait { font: 400 1.1rem var(--display); letter-spacing: .1em; animation: twinkle 1.2s infinite alternate; }
+.coop-stage { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.coop-stage select { flex: 1; min-width: 200px; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line); background: #0b1a33; }
+.coop-stage-view { display: grid; gap: 2px; padding: 16px; border-radius: 10px; background: linear-gradient(90deg, #09182df2, #09182d40), var(--scene) center / cover; border: 1px solid #e7cf9e80; }
+.coop-stage-view b { font-family: var(--serif); font-size: 1.3rem; } .coop-stage-view small { color: var(--brass); letter-spacing: .1em; }
+.coop-stage-view .hd { justify-self: start; font-size: .7rem; font-weight: 900; padding: 1px 8px; border-radius: 4px; background: #a62149; }
+.pm-player { font-size: .58rem; color: #ffb3ec; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 640px) {
+  .coop-actions { grid-template-columns: 1fr; }
+  .opt input:not([type=range]):not([type=checkbox]), .opt select { width: 62%; }
+  .coop-code b { font-size: 1.6rem; }
+  .coop-members { gap: 6px; } .cm-name { font-size: .78rem; }
+}
+.coop-actions > * { min-width: 0; width: 100%; }
+.coop-join .btn { flex: none; }
+.pw i, .pw b { white-space: nowrap; }
+.cm-slot .pw { padding: 1px 6px; gap: 3px; } .cm-slot .pw b { font-size: .8rem; } .cm-slot .pw i { font-size: .56rem; letter-spacing: 0; }
+.coop-lobby .opt, .coop-members + .party-total + section .opt { gap: 8px; }

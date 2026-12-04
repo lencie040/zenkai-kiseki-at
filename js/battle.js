@@ -13,6 +13,25 @@ import * as SFX from './sfx.js';
 import * as BGM from './bgm.js';
 
 const ARENA_R = 23;
+// 協力プレイ：状態を送る間隔(ms)と、ほかのキャラを表示する遅れ(ms)
+const NET_INTERVAL = 80, NET_DELAY = 130;
+// ホストからゲストへ再生させる演出の関数
+const NET_FX = ['fxRing', 'fxSlash', 'fxHit', 'fxCircle', 'fxPillar', 'fxBurst', 'float', 'banner', 'shake', 'myShake', 'skillName', 'fxUlt', 'fxBranch', 'fxJust',
+  'fxRevive', 'sfx', 'killFx', 'teleFx', 'teleEnd', 'projFx', 'projEnd', 'spawnFx', 'bossAppear', 'waveLabel', 'addCombo'];
+const r3 = (v) => Math.round(v * 100) / 100;
+function netSer(v) {
+  if (v instanceof Unit) return { $u: v.id };
+  if (v && v.isVector3) return { $v: [r3(v.x), r3(v.y), r3(v.z)] };
+  if (v && typeof v === 'object' && !Array.isArray(v)) { const o = {}; for (const k in v) if (typeof v[k] !== 'object' || v[k] === null || Array.isArray(v[k])) o[k] = v[k]; return o; }
+  return v ?? null;
+}
+function netDe(v, b) {
+  if (v && typeof v === 'object') {
+    if ('$u' in v) return b.unitById.get(v.$u);
+    if ('$v' in v) return new THREE.Vector3(...v.$v);
+  }
+  return v;
+}
 const tmpV = new THREE.Vector3();
 const screenUp = new THREE.Vector3();
 // 1を超える色はブルーム（発光）の対象になる
@@ -133,8 +152,10 @@ function getStarTex() {
 
 // ---------- ユニット ----------
 class Unit {
-  constructor(b, spec, team, pos) {
+  constructor(b, spec, team, pos, id) {
     this.b = b; this.spec = spec; this.team = team; this.role = spec.role || 'player';
+    // 協力プレイ：ホストとゲストで同じ番号を使う。owner は操作しているプレイヤー（null ならAI）
+    this.id = id ?? ++b.uidSeq; b.unitById.set(this.id, this); this.owner = null;
     this.form = spec.base; this.formKey = 'base';
     this.maxHp = this.form.maxHp; this.hp = this.maxHp;
     this.pos = pos.clone(); this.vel = new THREE.Vector3(); this.face = new THREE.Vector3(0, 0, team === 'ally' ? -1 : 1);
@@ -340,8 +361,11 @@ class Unit {
 
 // ---------- バトル本体 ----------
 export class Battle {
-  constructor(container, { party, stage, waves, onEnd, settings }) {
+  constructor(container, { party, stage, waves, onEnd, settings, net }) {
     this.el = container; this.stage = stage; this.wavesDef = waves.waves; this.hard = waves.hard; this.onEnd = onEnd;
+    // 協力プレイ：net = { role: 'host'|'guest', me, owners[], names[], send(msg) }
+    this.net = net || null; this.isHost = net?.role === 'host'; this.isGuest = net?.role === 'guest';
+    this.uidSeq = 0; this.unitById = new Map(); this.evq = []; this.emitDepth = 0;
     this.settings = settings || {};
     this.units = []; this.projs = []; this.fx = []; this.teles = []; this.timers = []; this.floats = [];
     this.wave = -1; this.time = 0; this.kills = 0; this.branchUses = 0; this.ultUses = 0; this.koAllies = 0;
@@ -352,17 +376,208 @@ export class Battle {
     const n = party.length;
     party.forEach((spec, i) => {
       const a = (i - (n - 1) / 2) * 2.2;
-      this.units.push(new Unit(this, spec, 'ally', new THREE.Vector3(a, 0, 6)));
+      const u = new Unit(this, spec, 'ally', new THREE.Vector3(a, 0, 6));
+      u.owner = net?.owners?.[i] ?? null; u.pname = net?.names?.[i] || '';
+      this.units.push(u);
     });
-    this.leader = this.allies()[0];
+    this.leader = (net && this.allies().find((u) => u.owner === net.me)) || this.allies()[0];
     this.buildPartyHUD();
     this.bindInput();
-    this.banner(`${esc(stage.name)}`, this.hard ? '高難易度' : `推奨Lv ${waves.lv}`, 1600);
-    this.later(1.2, () => this.nextWave());
+    this.startInfo = [`${esc(stage.name)}`, this.hard ? '高難易度' : `推奨Lv ${waves.lv}`];
+    if (this.isHost) {
+      this.wrapForNet();
+      this.waitReady = new Set(net.owners.filter((p) => p && p !== net.me));
+      this.waitUntil = performance.now() + 6000;
+      this.banner('協力プレイ', '仲間の準備を待っています…', 60000);
+    } else if (this.isGuest) {
+      this.banner('協力プレイ', 'ホストに接続しています…', 60000);
+      this.netSeq = 0; this.inHist = []; this.lastIn = ''; this.lastInAt = 0; this.snapT = null;
+      this.net.send({ t: 'ready', pid: net.me });
+    } else this.beginBattle();
     this.last = performance.now();
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
     window.__zkBattle = this; // デバッグ用
+  }
+  beginBattle() {
+    this.waitReady = null;
+    this.rt0 ??= performance.now();
+    this.banner(...this.startInfo, 1600);
+    this.later(1.2, () => this.nextWave());
+  }
+  // ================= 協力プレイ（通信） =================
+  // ホストは演出の関数呼び出しを記録してゲストに送り、ゲストは同じ関数を呼び直して再現する
+  wrapForNet() {
+    for (const n of NET_FX) {
+      const orig = this[n].bind(this);
+      this[n] = (...args) => {
+        if (this.emitDepth === 0) this.evq.push([n, args.map(netSer)]);
+        this.emitDepth++;
+        try { return orig(...args); } finally { this.emitDepth--; }
+      };
+    }
+  }
+  netFlush() {
+    if (!this.isHost) return;
+    const r2 = (v) => Math.round(v * 100) / 100, r1 = (v) => Math.round(v * 10) / 10;
+    const us = [];
+    for (const u of this.units) {
+      if (!u.alive && (u.team === 'enemy' || u.summoned)) continue;
+      const st = u.statuses;
+      const fl = (u.moving ? 1 : 0) | (u.dashT > 0 ? 2 : 0) | (u.inv > 0 ? 4 : 0) | (u.flash > 0 ? 8 : 0) | (st.freeze ? 16 : 0) | (st.burn ? 32 : 0)
+        | (st.poison || st.curse ? 64 : 0) | (st.para ? 128 : 0) | (u.alive ? 256 : 0) | (st.slow ? 512 : 0) | (u.stun > 0 ? 1024 : 0);
+      const row = [u.id, r2(u.pos.x), r2(u.pos.z), r2(u.face.x), r2(u.face.z), Math.ceil(Math.max(0, u.hp)), u.maxHp, fl, Math.floor(u.gauge), u.brStep, r1(u.branchT), r1(u.branchCd), Math.floor(u.evo || 0), r2(u.squash || 0), r1(u.vel.x)];
+      if (u.team === 'ally' && !u.summoned) row.push(r1(u.cds.s0), r1(u.cds.s1), r1(u.cds.s2), r1(u.cds.dodge), r1(u.branchCdMax), r1(u.branchTMax || 0), u.ack || 0);
+      us.push(row);
+    }
+    this.net.send({ t: 's', rt: Math.round(performance.now() - (this.rt0 || performance.now())), time: r1(this.time), u: us, e: this.evq.splice(0) });
+  }
+  // 通信の受信（coop.js から呼ばれる）
+  onNet(m) {
+    if (this.isHost) {
+      const u = m.pid && this.allies().find((x) => x.owner === m.pid);
+      if (m.t === 'ready') this.waitReady?.delete(m.pid);
+      else if (m.t === 'in' && u) { u.ctl = { dx: m.dx, dz: m.dz, atk: m.atk, auto: m.auto }; u.ack = m.seq; }
+      else if (m.t === 'act' && u) this.actFor(u, m.a, m.d);
+      return;
+    }
+    if (m.t === 's') this.applySnap(m);
+    else if (m.t === 'end') this.guestEnd(m.r);
+  }
+  // 仲間が抜けたら、そのキャラはAIが動かす
+  netLeft(pid) {
+    for (const u of this.allies()) if (u.owner === pid) { u.owner = null; u.ctl = null; u.pname = ''; }
+    this.waitReady?.delete(pid);
+    this.buildPartyHUD();
+  }
+  leaveNet() {
+    if (this.over) return;
+    this.over = true;
+    this.onEnd({ win: false, stars: 0, time: this.time, kills: 0, branch: 0, ult: 0, combo: 0, retire: true, left: true });
+  }
+  guestEnd(r) {
+    if (this.over) return;
+    this.over = true;
+    SFX.play(r.win ? 'win' : 'lose');
+    BGM.stop(0.6);
+    setTimeout(() => this.onEnd(r), 2200);
+  }
+  applySnap(m) {
+    if (this.snapT == null) { this.$('.b-banner').classList.remove('show'); }
+    for (const [n, args] of m.e || []) {
+      const a = args.map((v) => netDe(v, this));
+      if (a.includes(undefined)) continue; // もういないキャラへの演出
+      try { Battle.prototype[n].apply(this, a); } catch (e) { console.warn('[協力] 演出の再生に失敗', n, e); }
+    }
+    const now = performance.now();
+    this.snapT = now; this.time = m.time;
+    // 受信した時刻とホストの時刻の対応（揺れをならす）
+    const off = now - m.rt;
+    this.rtOff = this.rtOff == null || Math.abs(off - this.rtOff) > 400 ? off : this.rtOff + (off - this.rtOff) * 0.1;
+    const seen = new Set();
+    for (const r of m.u) {
+      const u = this.unitById.get(r[0]);
+      if (!u) continue;
+      seen.add(u);
+      const fl = r[7];
+      (u.samples ||= []).push({ rt: m.rt, x: r[1], z: r[2] });
+      if (u.samples.length > 12) u.samples.shift();
+      if (!(u === this.leader && !this.auto && u.moving)) u.face.set(r[3], 0, r[4]);
+      u.hp = r[5]; u.maxHp = r[6];
+      u.moving = !!(fl & 1); u.dashT = fl & 2 ? 0.05 : 0; u.inv = fl & 4 ? 0.2 : 0; u.flash = fl & 8 ? 0.1 : 0;
+      u.statuses = {}; if (fl & 16) u.statuses.freeze = 1; if (fl & 32) u.statuses.burn = 1; if (fl & 64) u.statuses.poison = 1; if (fl & 128) u.statuses.para = 1; if (fl & 512) u.statuses.slow = 1;
+      u.stun = fl & 1024 ? 0.1 : 0;
+      if (!(fl & 256) && u.alive && u.team === 'ally') this.killFx(u, false);
+      u.gauge = r[8]; u.branchT = r[10]; u.branchCd = r[11]; u.evo = r[12];
+      if (r[13] > (u.lastSq || 0) + 0.05) u.squash = r[13];
+      u.lastSq = r[13]; u.vel.x = r[14];
+      if (r.length > 15) {
+        u.cds.s0 = r[15]; u.cds.s1 = r[16]; u.cds.s2 = r[17]; u.cds.dodge = r[18]; u.branchCdMax = r[19]; u.branchTMax = r[20];
+        if (u === this.leader) this.reconcile(r[1], r[2], r[21]);
+      }
+    }
+    // 届かなくなった敵は消す（取りこぼし対策）
+    for (const u of this.units) if (u.alive && u.team === 'enemy' && !seen.has(u)) { u.missT = (u.missT || 0) + 1; if (u.missT > 6) this.killFx(u, true); } else u.missT = 0;
+  }
+  // 自分のキャラ：入力をすぐ反映し（予測）、ホストの位置との差を少しずつ詰める
+  reconcile(x, z, ack) {
+    const u = this.leader;
+    this.inHist = this.inHist.filter((h) => h.seq > ack);
+    if (this.auto || !u.alive) return;
+    const p = new THREE.Vector3(x, 0, z);
+    const sp = u.speed();
+    for (const h of this.inHist) { p.x += h.dx * sp * h.dt; p.z += h.dz * sp * h.dt; }
+    const r = Math.hypot(p.x, p.z);
+    if (r > ARENA_R - u.radius) p.multiplyScalar((ARENA_R - u.radius) / r);
+    u.netErr = p.sub(u.pos);
+  }
+  guestAct(u, a) {
+    if (a === 'switch') return;
+    if (a === 'branch' && !u.spec.branch) { this.float(u.pos, '分岐カード未装備', '#aaa', 1); return; }
+    const d = this.inputDir();
+    if (a === 'dodge') {
+      if (u.cds.dodge > 0 || u.stun > 0) return;
+      // 回避は手元ですぐ動かす
+      const dir = d.lengthSq() > 0.01 ? d.clone() : u.face.clone().negate();
+      u.predDash = 0.2; u.dashV.copy(dir).normalize().multiplyScalar(22); u.cds.dodge = 0.9;
+      SFX.play('dodge');
+      this.net.send({ t: 'act', pid: this.net.me, a, d: [Math.round(dir.x * 100) / 100, Math.round(dir.z * 100) / 100] });
+      return;
+    }
+    this.net.send({ t: 'act', pid: this.net.me, a });
+  }
+  guestUpdate(real, now) {
+    // 演出用のタイマー（立ち上る光など）
+    for (const t of this.timers) t.t -= real;
+    const due = this.timers.filter((t) => t.t <= 0);
+    this.timers = this.timers.filter((t) => t.t > 0);
+    due.forEach((t) => t.fn());
+    // 入力をホストへ（変化したとき＋定期的に）
+    const u = this.leader;
+    const d = this.inputDir();
+    const q = (v) => Math.round(v * 20) / 20;
+    const key = `${q(d.x)},${q(d.z)},${this.atkHeld ? 1 : 0},${this.auto ? 1 : 0}`;
+    if (key !== this.lastIn && now - this.lastInAt > NET_INTERVAL * 0.6 || now - this.lastInAt > 250) {
+      this.netSeq++;
+      this.lastIn = key; this.lastInAt = now;
+      this.net.send({ t: 'in', pid: this.net.me, seq: this.netSeq, dx: q(d.x), dz: q(d.z), atk: this.atkHeld, auto: !!this.auto });
+    }
+    // 自分のキャラの予測移動（ホストに送ったのと同じ入力で動かす）
+    if (u && u.alive && !this.auto && this.snapT != null) {
+      const sp = u.stun > 0 ? 0 : u.speed();
+      const qd = this.lastIn.split(',');
+      const md = new THREE.Vector3(Number(qd[0]), 0, Number(qd[1]));
+      if (md.lengthSq() > 1) md.normalize();
+      if (u.predDash > 0) { u.predDash -= real; u.pos.addScaledVector(u.dashV, real); this.fxTrail(u); }
+      else if (sp > 0) { u.pos.addScaledVector(md, sp * real); if (md.lengthSq() > 0.01) { u.face.copy(md).normalize(); u.vel.copy(md).multiplyScalar(sp); } else u.vel.set(0, 0, 0); }
+      this.inHist.push({ seq: this.netSeq, dx: md.x, dz: md.z, dt: sp > 0 && !(u.predDash > 0) ? real : 0 });
+      if (this.inHist.length > 400) this.inHist.shift();
+      if (u.netErr) {
+        const e = u.netErr, len = e.length();
+        if (len > 4) u.pos.add(e); else u.pos.addScaledVector(e, Math.min(1, real * 6));
+        e.multiplyScalar(len > 4 ? 0 : 1 - Math.min(1, real * 6));
+      }
+      const r = Math.hypot(u.pos.x, u.pos.z);
+      if (r > ARENA_R - u.radius) u.pos.multiplyScalar((ARENA_R - u.radius) / r);
+      u.moving = md.lengthSq() > 0.01;
+    }
+    // ほかのキャラ：少し前の時刻の位置を補間して表示
+    if (this.rtOff != null) {
+      const rt = now - this.rtOff - NET_DELAY;
+      for (const x of this.units) {
+        if (!x.alive || !x.samples?.length || (x === u && !this.auto && x.alive)) continue;
+        const S = x.samples;
+        let a = S[0], b = S[S.length - 1];
+        for (let i = S.length - 1; i > 0; i--) if (S[i - 1].rt <= rt) { a = S[i - 1]; b = S[i]; break; }
+        const k = b.rt > a.rt ? clamp((rt - a.rt) / (b.rt - a.rt), 0, 1) : 1;
+        x.pos.set(a.x + (b.x - a.x) * k, 0, a.z + (b.z - a.z) * k);
+        if (x.dashT > 0) this.fxTrail(x);
+      }
+    }
+    this.updateProjs(real);
+    this.updateTeles(real);
+    this.updateFx(real, real);
+    for (const x of this.units) { x.flash = Math.max(0, x.flash - real); for (const k in x.cds) if (x.cds[k] > 0 && x === u) x.cds[k] -= real; }
   }
   // ===== 初期化 =====
   initThree() {
@@ -482,10 +697,11 @@ export class Battle {
     const box = this.$('.b-party');
     box.innerHTML = this.allies().map((u, i) => `
       <div class="pm" data-i="${i}">${portraitHTML(u.form.ch, 'pm-pt')}
-        <div class="pm-info"><div class="pm-name">${esc(u.form.ch.name)}</div>
+        <div class="pm-info"><div class="pm-name">${esc(u.form.ch.name)}</div>${this.net ? `<div class="pm-player">${u.owner ? esc(u.pname || 'プレイヤー') : 'AI'}</div>` : ''}
         <div class="pm-hp"><i></i></div><div class="pm-gauge"><i></i></div><div class="pm-br"></div></div></div>`).join('');
     box.querySelectorAll('.pm').forEach((el) => el.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
+      if (this.net) return;
       const u = this.allies()[Number(el.dataset.i)];
       if (u && u.alive) this.setLeader(u);
     }));
@@ -554,6 +770,7 @@ export class Battle {
     this.$('.b-auto').addEventListener('click', () => { this.auto = !this.auto; this.$('.b-auto').classList.toggle('on', this.auto); });
     this.hud.querySelectorAll('[data-pm]').forEach((b) => b.addEventListener('click', () => {
       if (b.dataset.pm === 'resume') this.togglePause();
+      else if (this.isGuest) { this.togglePause(); this.leaveNet(); }
       else { this.togglePause(); this.finish(false, true); }
     }));
     // ジョイスティック
@@ -579,13 +796,16 @@ export class Battle {
   }
   togglePause() {
     if (this.over) return;
+    if (this.net) { this.menuOpen = !this.menuOpen; this.$('.b-pausemenu').classList.toggle('hidden', !this.menuOpen); return; } // 協力中は止めない
     this.paused = !this.paused;
     BGM.setDuck(this.paused);
     this.$('.b-pausemenu').classList.toggle('hidden', !this.paused);
   }
   act(a) {
     const u = this.leader;
-    if (!u || !u.alive || this.paused) return;
+    if (!u || !u.alive || this.paused || this.waitReady) return;
+    if (this.isGuest) return this.guestAct(u, a);
+    if (a === 'switch' && this.net) return;
     if (a === 'switch') {
       const al = this.allies().filter((x) => x.alive);
       if (al.length > 1) this.setLeader(al[(al.indexOf(u) + 1) % al.length]);
@@ -606,6 +826,23 @@ export class Battle {
     const i = { s0: 0, s1: 1, s2: 2 }[a];
     if (i != null) this.useSkill(u, i);
   }
+  // 協力プレイ：ほかのプレイヤーの操作をホストで実行する
+  actFor(u, a, d) {
+    if (!u || !u.alive || this.over) return;
+    if (a === 'dodge') return this.dodge(u, d ? new THREE.Vector3(d[0], 0, d[1]) : null);
+    if (a === 'branch') { if (!u.spec.branch) return; if (u.formKey === 'branch') u.evolveBranch(); else u.doBranch(); return; }
+    if (a === 'ult') return this.useUlt(u);
+    const i = { s0: 0, s1: 1, s2: 2 }[a];
+    if (i != null) this.useSkill(u, i);
+  }
+  controlRemote(u) {
+    const c = u.ctl || {};
+    const dir = tmpV.set(c.dx || 0, 0, c.dz || 0);
+    if (dir.lengthSq() > 1) dir.normalize();
+    if (dir.lengthSq() > 0.01) { u.vel.copy(dir).multiplyScalar(u.speed()); u.face.copy(dir).normalize(); }
+    else u.vel.set(0, 0, 0);
+    if (c.atk) this.normalAttack(u);
+  }
   inputDir() {
     const k = this.keys;
     let x = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0);
@@ -623,6 +860,13 @@ export class Battle {
     this.raf = requestAnimationFrame(this.loop);
     const real = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
+    if (this.isGuest) { this.guestUpdate(real, now); this.render(real); return; }
+    if (this.waitReady) {
+      // ホスト：全員の準備ができる（または時間切れ）まで始めない
+      if (!this.waitReady.size || now > this.waitUntil) { this.rt0 = now; this.beginBattle(); }
+      this.render(real); return;
+    }
+    if (this.isHost && now - (this.lastSnap || 0) > NET_INTERVAL) { this.lastSnap = now; this.netFlush(); }
     if (this.paused) { if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera); return; }
     if (this.slowT > 0) { this.slowT -= real; if (this.slowT <= 0) this.timeScale = 1; }
     let dt = real * this.timeScale;
@@ -667,7 +911,7 @@ export class Battle {
     // 世界線分岐タイマー
     if (u.branchT > 0) {
       u.addEvo(dt * 100 / 9);
-      u.branchT -= dt; if (u.branchT <= 0) { u.endBranch(); if (u.isLeader) this.updateSkillLabels(); }
+      u.branchT -= dt; if (u.branchT <= 0) u.endBranch();
     }
     else if (u.branchCd > 0) u.branchCd -= dt;
     // 召喚特性
@@ -684,7 +928,11 @@ export class Battle {
       if (u.dashT <= 0) u.dashAct = null;
       this.fxTrail(u);
     } else if (u.stun <= 0) {
-      if (u.team === 'ally') { if (u.isLeader && !this.auto) this.controlLeader(u, dt); else this.allyAI(u, dt); }
+      if (u.team === 'ally') {
+        if (u.isLeader && !this.auto) this.controlLeader(u, dt);
+        else if (this.isHost && u.owner && u.owner !== this.net.me && !u.ctl?.auto) this.controlRemote(u);
+        else this.allyAI(u, dt);
+      }
       else this.enemyAI(u, dt);
     } else u.vel.set(0, 0, 0);
     if (u.dashT <= 0) u.pos.addScaledVector(u.vel, dt);
@@ -817,9 +1065,19 @@ export class Battle {
   }
   // テレグラフ（予兆表示 → 発動）
   tele(owner, o) {
-    const color = o.big ? 0xff2266 : 0xff4444;
     const center = (o.at || owner.pos).clone();
     const dir = owner.face.clone();
+    const id = ++this.uidSeq;
+    const vis = { shape: o.shape, r: o.r, ang: o.ang, len: o.len, w: o.w, wind: o.wind, big: !!o.big, at: !!o.at };
+    const { g, f } = this.teleFx(id, owner, vis, center, dir);
+    const tl = { id, owner, ...o, center, dir, mesh: g, fill: f, t: 0 };
+    this.teles.push(tl);
+    if (!o.at) owner.windup = tl;
+    return tl;
+  }
+  // 予兆の見た目（ホスト・ゲスト共通）。ゲストではここで一覧にも登録する
+  teleFx(id, owner, o, center, dir) {
+    const color = o.big ? 0xff2266 : 0xff4444;
     let geo, fillGeo;
     if (o.shape === 'circle') { geo = new THREE.CircleGeometry(o.r, 48); }
     else if (o.shape === 'sector') { geo = new THREE.CircleGeometry(o.r, 32, -o.ang / 2, o.ang); }
@@ -849,12 +1107,12 @@ export class Battle {
     else if (o.shape === 'rect') g.rotation.y = -ang;
     f.scale.set(0.01, 0.01, 1);
     this.scene.add(g);
-    const tl = { owner, ...o, center, dir, mesh: g, fill: f, t: 0 };
-    this.teles.push(tl);
-    if (!o.at) owner.windup = tl;
-    return tl;
+    if (this.isGuest) this.teles.push({ id, owner, ...o, center, dir, mesh: g, fill: f, t: 0 });
+    return { g, f };
   }
-  removeTele(tl) {
+  removeTele(tl) { if (tl) this.teleEnd(tl.id); }
+  teleEnd(id) {
+    const tl = this.teles.find((x) => x.id === id);
     if (!tl) return;
     this.scene.remove(tl.mesh);
     tl.mesh.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
@@ -883,6 +1141,7 @@ export class Battle {
       tl.fill.material.opacity = 0.3 + 0.15 * Math.sin(tl.t * 22);
       if (tl.mesh.userData.rune) tl.mesh.userData.rune.rotation.z += dt * 2;
       if (!tl.at) { tl.center.copy(tl.owner.pos); tl.mesh.position.set(tl.center.x, 0.06, tl.center.z); }
+      if (this.isGuest) { if (tl.t >= tl.wind + 0.6) this.teleEnd(tl.id); continue; } // 発動はホストが行う
       if (tl.t >= tl.wind) {
         this.removeTele(tl);
         if (tl.owner.windup === tl) tl.owner.windup = null;
@@ -904,18 +1163,24 @@ export class Battle {
         this.damage(u, e, tl.act);
       }
     }
-    if (tl.shape === 'circle') { this.fxRing(tl.center, col, 0.5, tl.r, 0.4); this.fxBurst(tl.center, col, tl.big ? 40 : 16, tl.r * 1.2, 0.6); if (tl.big) { this.shake(0.5, 0.4); this.fxPillar(tl.center, col, tl.r * 0.6, 10, 0.6); SFX.play('boom'); } }
+    if (tl.shape === 'circle') { this.fxRing(tl.center, col, 0.5, tl.r, 0.4); this.fxBurst(tl.center, col, tl.big ? 40 : 16, tl.r * 1.2, 0.6); if (tl.big) { this.shake(0.5, 0.4); this.fxPillar(tl.center, col, tl.r * 0.6, 10, 0.6); this.sfx('boom'); } }
     else if (tl.shape === 'sector') this.fxSlash(u.pos, tl.dir, col, tl.r, tl.ang);
   }
   justDodge(u) {
     if (u.jdT && this.time - u.jdT < 0.5) return;
     u.jdT = this.time;
     u.gauge = Math.min(100, u.gauge + 15);
+    this.fxJust(u);
+  }
+  fxJust(u) {
     this.float(u.pos, 'JUST回避！', '#7dfcff', 1.4);
     SFX.play('just', 0.3);
     this.fxRing(u.pos, '#7dfcff', 0.5, 4, 0.5);
-    if (u.isLeader) { this.slow(0.3, 0.7); this.flash('rgba(120,240,255,0.25)'); }
+    if (u.isLeader) { if (!this.net) this.slow(0.3, 0.7); this.flash('rgba(120,240,255,0.25)'); }
   }
+  // 効果音。u を渡すと、そのキャラを操作している人にだけ鳴らす
+  sfx(name, gap = 0.03, u = null) { if (u && !u.isLeader) return; SFX.play(name, gap); }
+  myShake(u, a, t) { if (u.isLeader) this.shake(a, t); }
   // ===== 行動 =====
   dodge(u, dir) {
     if (u.cds.dodge > 0 || u.stun > 0 || !u.alive) return;
@@ -923,7 +1188,7 @@ export class Battle {
     u.dashT = 0.2; u.dashV.copy(dir).normalize().multiplyScalar(22); u.dashAct = null;
     u.inv = Math.max(u.inv, 0.35);
     u.cds.dodge = 0.9 * (1 - (u.spec.extra?.dodge || 0));
-    if (u.isLeader) SFX.play('dodge');
+    this.sfx('dodge', 0.03, u);
     u.cancelWindup();
   }
   cdMul(u) { return (1 - (u.spec.extra?.cdr || 0)) * (1 - Math.min(0.25, u.stat('S') / 1200)); }
@@ -952,7 +1217,7 @@ export class Battle {
     }
     u.combo = (step + 1) % 3; u.comboT = 0.9;
     u.squash = step === 2 ? 0.35 : 0.2;
-    if (u.team === 'ally') SFX.play(melee ? 'slash' : 'shoot', 0.07);
+    if (u.team === 'ally') this.sfx(melee ? 'slash' : 'shoot', 0.07);
     u.cds.atk = u.atkInterval() + (step === 2 ? 0.18 : 0);
     // 列車ダメージ系の特性
     u.hitCount++;
@@ -967,9 +1232,9 @@ export class Battle {
     const key = 's' + i;
     if (!a || u.cds[key] > 0 || u.stun > 0 || u.windup) return;
     u.cds[key] = a.cd * this.cdMul(u);
-    if (u.isLeader) this.skillName(u, a);
+    this.skillName(u, a);
     u.squash = 0.35;
-    if (u.team === 'ally') SFX.play('skill', 0.08);
+    if (u.team === 'ally') this.sfx('skill', 0.08);
     this.execAct(u, a);
   }
   execAct(u, a) {
@@ -997,7 +1262,7 @@ export class Battle {
     const team = this.living(u.team);
     if (b.kind === 'heal') {
       for (const x of b.party ? team : [u]) { const h = Math.round(x.maxHp * b.v); x.hp = Math.min(x.maxHp, x.hp + h); this.float(x.pos, '+' + h, '#6dff9a', 1, true, false, 'heal'); }
-      SFX.play('heal', 0.2);
+      this.sfx('heal', 0.2);
     } else if (b.kind === 'shield') u.addBuff('shield', b.v, b.t);
     else if (b.kind === 'atk') u.addBuff('atk', b.v, b.t);
     else if (b.kind === 'field') for (const x of team) x.addBuff('field', b.v, b.t);
@@ -1038,23 +1303,40 @@ export class Battle {
       }
       if (a.drain) this.later(0.8, () => (u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.15)));
     };
-    SFX.play('ult', 0.2);
     u.squash = 0.5;
+    this.fxUlt(u, { name: a.name, type: a.type, owner: !!a.owner });
+    if (u.isLeader && !this.net) this.later(0.01, run); else run();
+  }
+  fxUlt(u, a) {
+    SFX.play('ult', 0.2);
     if (u.isLeader) {
-      this.cutin(u, a.name, a.owner ? '専用必殺技' : '必殺技', typeColor(a.type)); this.freezeT = 1.1; this.later(0.01, run);
+      this.cutin(u, a.name, a.owner ? '専用必殺技' : '必殺技', typeColor(a.type)); if (!this.net) this.freezeT = 1.1;
       const v = this.$('.b-vignette'); v.classList.add('ult'); clearTimeout(this.vigTO); this.vigTO = setTimeout(() => v.classList.remove('ult'), 1800);
-    }
-    else { this.float(u.pos, a.name, typeColor(a.type), 1.6, false, true); run(); }
+    } else this.float(u.pos, a.name, typeColor(a.type), 1.6, false, true);
   }
   shoot(u, dir, act, o) {
+    const id = ++this.uidSeq;
+    const at = new THREE.Vector3(u.pos.x, 1.1, u.pos.z).addScaledVector(dir, u.radius + 0.3);
+    const m = this.projFx(id, at, dir, { speed: o.speed, r: o.r, color: o.color, life: o.life });
+    this.projs.push({ id, m, owner: u, team: u.team, dir: dir.normalize(), act, speed: o.speed, r: o.r, life: o.life, splash: o.splash || 0, color: o.color });
+  }
+  // 弾の見た目（ホスト・ゲスト共通）。ゲストは見た目だけ飛ばし、当たり判定はホストが行う
+  projFx(id, at, dir, o) {
     const geo = new THREE.SphereGeometry(o.r, 12, 10);
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: hdr(new THREE.Color(o.color).lerp(new THREE.Color(0xffffff), 0.5), 2.2) }));
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: getDotTex(), color: hdr(o.color, 1.3), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
     glow.scale.set(o.r * 5, o.r * 5, 1);
     m.add(glow);
-    m.position.set(u.pos.x, 1.1, u.pos.z).addScaledVector(dir, u.radius + 0.3);
+    m.position.copy(at);
     this.scene.add(m);
-    this.projs.push({ m, owner: u, team: u.team, dir: dir.normalize(), act, speed: o.speed, r: o.r, life: o.life, splash: o.splash || 0, color: o.color });
+    if (this.isGuest) this.projs.push({ id, m, dir: dir.clone().normalize(), speed: o.speed, r: o.r, life: o.life, color: o.color });
+    return m;
+  }
+  projEnd(id) {
+    const p = this.projs.find((x) => x.id === id);
+    if (!p) return;
+    this.scene.remove(p.m); p.m.geometry.dispose();
+    this.projs = this.projs.filter((x) => x !== p);
   }
   updateProjs(dt) {
     for (const p of [...this.projs]) {
@@ -1062,6 +1344,7 @@ export class Battle {
       p.m.position.addScaledVector(p.dir, p.speed * dt);
       p.trailT = (p.trailT || 0) - dt;
       if (p.trailT <= 0) { p.trailT = this.hi ? 0.025 : 0.06; this.fxDot(p.m.position, p.color, p.r * 3.2, 0.22); }
+      if (this.isGuest) { if (p.life <= 0) this.projEnd(p.id); continue; }
       let hit = null;
       for (const e of this.living(p.team === 'ally' ? 'enemy' : 'ally')) {
         const dx = e.pos.x - p.m.position.x, dz = e.pos.z - p.m.position.z;
@@ -1074,8 +1357,7 @@ export class Battle {
           else this.damage(p.owner, hit, p.act);
           this.fxBurst(p.m.position, p.color, 10, 3, 0.35);
         }
-        this.scene.remove(p.m); p.m.geometry.dispose();
-        this.projs = this.projs.filter((x) => x !== p);
+        this.projEnd(p.id);
       }
     }
   }
@@ -1117,9 +1399,9 @@ export class Battle {
     this.float(tgt.pos, dmg, col, crit ? 1.2 : 1, true, false, fcls);
     if (eff < 1 && eff <= BAL.IMMUNE_FLOOR && tgt.team === 'enemy') this.float(tgt.pos, 'ほぼ無効', '#9aa', 0.8);
     this.fxHit(tgt, src.team === 'ally' ? typeColor(act.type) : '#ff6b6b', crit || !act.normal);
-    if (src.team === 'ally' || tgt.isLeader) SFX.play(crit ? 'crit' : 'hit', crit ? 0.06 : 0.045);
+    this.sfx(crit ? 'crit' : 'hit', crit ? 0.06 : 0.045, src.team === 'ally' ? null : tgt);
     if (src.team === 'ally' && !src.summoned) this.addCombo();
-    if (crit && src.isLeader) this.shake(0.15, 0.1);
+    if (crit) this.myShake(src, 0.15, 0.1);
     // ゲージ
     const gb = 1 + (src.spec.extra?.gauge || 0);
     if (!act.ult) src.gauge = Math.min(100, src.gauge + (act.normal ? 2.2 : 4) * gb);
@@ -1148,27 +1430,58 @@ export class Battle {
     // 完凸：1度だけ復活
     if (u.team === 'ally' && !u.summoned && u.spec.extra?.revive && !u.revived) {
       u.revived = true; u.hp = Math.round(u.maxHp * 0.5); u.inv = Math.max(u.inv, 2.5); u.stun = 0;
-      this.fxBurst(u.pos, '#ffe27a', 40, 5, 0.9); this.fxRing(u.pos, '#ffe27a', 0.4, 6, 0.7);
-      this.float(u.pos, '真覚醒：復活！', '#ffe27a', 1.6, false, true);
-      SFX.play('heal'); this.slow(0.3, 0.6);
+      this.fxRevive(u);
       return;
     }
-    u.alive = false; u.hp = 0;
     if (u.windup) this.removeTele(u.windup);
-    if (!silent) { this.fxBurst(u.pos, typeColor(u.form.types[0]), 30, 4, 0.8); this.fxRing(u.pos, '#ffffff', 0.3, 3, 0.4); this.fxDot(new THREE.Vector3(u.pos.x, u.h * 0.5, u.pos.z), '#ffffff', u.h * 2.2, 0.35); }
-    if (u.team === 'enemy') SFX.play('kill', 0.05);
-    const g = u.g;
-    let t = 0;
-    u.mat.color.setRGB(3, 3, 3);
-    this.fx.push({ life: 0.55, update: (f, dt) => { t += dt; g.scale.set(Math.max(0.01, 1 - t * 1.4), 1 + t * 1.5, Math.max(0.01, 1 - t * 1.4)); g.position.y = t * 1.5; u.mat.opacity = Math.max(0, 1 - t * 1.9); }, end: () => u.dispose() });
+    this.killFx(u, !!silent);
+    u.alive = false; u.hp = 0;
     if (u.team === 'enemy') {
       this.kills++;
       if (u.role === 'boss') { this.slow(0.2, 1.2); this.shake(1, 0.6); }
     } else if (!u.summoned) {
       this.koAllies++;
       this.float(u.pos, '戦闘不能', '#ff6b6b', 1.4);
-      if (this.leader === u) { const nx = this.allies().find((x) => x.alive); if (nx) this.setLeader(nx); }
+      if (this.leader === u && !this.net) { const nx = this.allies().find((x) => x.alive); if (nx) this.setLeader(nx); }
     }
+  }
+  fxRevive(u) {
+    this.fxBurst(u.pos, '#ffe27a', 40, 5, 0.9); this.fxRing(u.pos, '#ffe27a', 0.4, 6, 0.7);
+    this.float(u.pos, '真覚醒：復活！', '#ffe27a', 1.6, false, true);
+    SFX.play('heal'); if (!this.net) this.slow(0.3, 0.6);
+  }
+  // 倒れる演出（ホスト・ゲスト共通）
+  killFx(u, silent) {
+    if (!u.g.parent) return;
+    u.alive = false; u.hp = 0;
+    if (!silent) { this.fxBurst(u.pos, typeColor(u.form.types[0]), 30, 4, 0.8); this.fxRing(u.pos, '#ffffff', 0.3, 3, 0.4); this.fxDot(new THREE.Vector3(u.pos.x, u.h * 0.5, u.pos.z), '#ffffff', u.h * 2.2, 0.35); }
+    if (u.team === 'enemy') SFX.play('kill', 0.05);
+    const g = u.g;
+    let t = 0;
+    u.mat.color.setRGB(3, 3, 3);
+    this.fx.push({ life: 0.55, update: (f, dt) => { t += dt; g.scale.set(Math.max(0.01, 1 - t * 1.4), 1 + t * 1.5, Math.max(0.01, 1 - t * 1.4)); g.position.y = t * 1.5; u.mat.opacity = Math.max(0, 1 - t * 1.9); }, end: () => u.dispose() });
+  }
+  // 敵・召喚キャラの登場（ゲストはここでキャラを作る）
+  spawnFx(id, kind, d, p) {
+    if (this.isGuest) {
+      if (this.unitById.has(id)) return;
+      const u = new Unit(this, buildEnemySpec(d.charId, d.L, kind === 'summon' ? 'mob' : d.role, d.boost || 0), kind === 'summon' ? 'ally' : 'enemy', p, id);
+      if (kind === 'summon') { u.summoned = true; u.role = 'mob'; }
+      this.units.push(u);
+    }
+    if (kind === 'summon') { this.fxPillar(p, '#ffffff', 1.2, 6, 0.6); this.float(p, `${CHARS[d.charId].name} 召喚！`, '#9fe8ff', 1.2); }
+    else { this.fxPillar(p, '#ff3366', 1, 8, 0.6); this.fxRing(p, '#ff3366', 0.3, 2.5, 0.5); }
+  }
+  bossAppear(u, L) {
+    this.boss = u; this.$('.b-boss').classList.remove('hidden'); this.$('.b-boss-name').innerHTML = `${esc(u.form.ch.name)} <small>Lv${L}・${u.form.types.join('／')}</small>`;
+    this.banner('WARNING', `BOSS ${esc(u.form.ch.name)} 出現`, 1800, 'boss');
+    SFX.play('bossWarn'); this.shake(0.6, 0.6);
+    BGM.play('boss', 0.5);
+    this.fxPillar(u.pos, '#ff2a6a', 2.4, 22, 1.2); this.fxRing(u.pos, '#ff2a6a', 1, 10, 0.8);
+  }
+  waveLabel(wave, total) {
+    this.$('.b-wave').textContent = `WAVE ${wave + 1}/${total}`;
+    if (wave > 0) this.banner(`WAVE ${wave + 1}`, wave === total - 1 ? '― BOSS ―' : '', 1200);
   }
   summon(u) {
     const tribe = u.form.ch.tribe;
@@ -1179,15 +1492,13 @@ export class Battle {
     const s = new Unit(this, spec, 'ally', u.pos.clone().add(new THREE.Vector3(1.5, 0, 1)));
     s.summoned = true; s.lifeT = 20; s.role = 'mob';
     this.units.push(s);
-    this.fxPillar(s.pos, '#ffffff', 1.2, 6, 0.6);
-    this.float(s.pos, `${c.name} 召喚！`, '#9fe8ff', 1.2);
+    this.spawnFx(s.id, 'summon', { charId: c.id, L: spec.L }, s.pos.clone());
   }
   // ===== ウェーブ =====
   nextWave() {
     this.wave++;
     const list = this.wavesDef[this.wave];
-    this.$('.b-wave').textContent = `WAVE ${this.wave + 1}/${this.wavesDef.length}`;
-    if (this.wave > 0) this.banner(`WAVE ${this.wave + 1}`, this.wave === this.wavesDef.length - 1 ? '― BOSS ―' : '', 1200);
+    this.waveLabel(this.wave, this.wavesDef.length);
     const lead = this.leader?.pos || new THREE.Vector3();
     const startStat = this.allies().flatMap((u) => u.passives().filter((p) => p.k === 'startEnemyStatus'));
     list.forEach((e, i) => {
@@ -1202,14 +1513,8 @@ export class Battle {
         u.cds.atk = 1 + Math.random(); u.cds.s0 = 3 + Math.random() * 3; u.cds.ult = 8;
         this.units.push(u);
         startStat.forEach((s) => u.setStatus(s.s));
-        this.fxPillar(p, '#ff3366', 1, 8, 0.6); this.fxRing(p, '#ff3366', 0.3, 2.5, 0.5);
-        if (e.role === 'boss') {
-          this.boss = u; this.$('.b-boss').classList.remove('hidden'); this.$('.b-boss-name').innerHTML = `${esc(u.form.ch.name)} <small>Lv${e.L}・${u.form.types.join('／')}</small>`;
-          this.banner('WARNING', `BOSS ${esc(u.form.ch.name)} 出現`, 1800, 'boss');
-          SFX.play('bossWarn'); this.shake(0.6, 0.6);
-          BGM.play('boss', 0.5);
-          this.fxPillar(p, '#ff2a6a', 2.4, 22, 1.2); this.fxRing(p, '#ff2a6a', 1, 10, 0.8);
-        }
+        this.spawnFx(u.id, 'enemy', { charId: e.id, L: e.L, role: e.role, boost: e.boost || 0 }, p.clone());
+        if (e.role === 'boss') this.bossAppear(u, e.L);
       });
     });
     this.spawning = 0.15 * list.length + 0.2;
@@ -1231,13 +1536,24 @@ export class Battle {
     if (win) this.slow(0.3, 1.2);
     SFX.play(win ? 'win' : 'lose');
     BGM.stop(0.6);
-    setTimeout(() => this.onEnd({ win, stars, time: this.time, kills: this.kills, branch: this.branchUses, ult: this.ultUses, combo: this.maxCombo || 0 }), 2200);
+    const r = { win, stars, time: this.time, kills: this.kills, branch: this.branchUses, ult: this.ultUses, combo: this.maxCombo || 0, retire: !!retire };
+    if (this.isHost) { this.netFlush(); this.net.send({ t: 'end', r }); }
+    setTimeout(() => this.onEnd(r), 2200);
   }
   onBranch(u, on, evolved) {
+    if (on && u.team === 'ally' && !evolved) this.branchUses++;
+    if (on && u.team === 'ally' && evolved) this.evoUses = (this.evoUses || 0) + 1;
+    this.fxBranch(u, on, !!evolved, u.brStep, u.prevName || '');
+  }
+  fxBranch(u, on, evolved, step, prevName) {
+    if (this.isGuest) {
+      // ゲスト：姿をホストに合わせて切り替える
+      u.prevName = prevName;
+      if (on) { u.brStep = step; u.setBranchForm(u.brStage()); }
+      else { u.formKey = 'base'; u.form = u.spec.base; u.brStep = -1; u.applyTexture(); if (u.spec.dream) u.setAura('#ffd34f', 0.5); else u.setAura('#ffffff', 0); u.squash = 0.4; }
+    }
     const col = typeColor(u.form.types[0]);
     if (on) {
-      if (u.team === 'ally' && !evolved) this.branchUses++;
-      if (u.team === 'ally' && evolved) this.evoUses = (this.evoUses || 0) + 1;
       this.fxPillar(u.pos, col, 2, 20, 1.2);
       this.fxBurst(u.pos, col, 70, 6, 1.2);
       this.fxRing(u.pos, '#ffffff', 0.5, 8, 0.7);
@@ -1246,13 +1562,14 @@ export class Battle {
       SFX.play('branch', 0.3);
       const total = u.brPath().length;
       const label = evolved ? `段階進化 ${u.brStep + 1}/${total}` : total > 1 ? `世界線分岐 1/${total}` : '世界線分岐';
-      if (u.isLeader) { this.cutin(u, u.form.ch.name, label, col, true); this.freezeT = evolved ? 0.9 : 1.2; }
+      if (u.isLeader) { this.cutin(u, u.form.ch.name, label, col, true); if (!this.net) this.freezeT = evolved ? 0.9 : 1.2; }
       else this.float(u.pos, `${evolved ? '段階進化' : '世界線分岐'}：${u.form.ch.name}`, col, 1.6, false, true);
     } else {
       this.fxBurst(u.pos, '#ffffff', 30, 3, 0.6);
       this.float(u.pos, '分岐解除', '#cccccc', 1);
     }
     this.refreshPartyPortrait(u);
+    if (u.isLeader) this.updateSkillLabels();
   }
   // ===== 演出 =====
   fxAdd(obj, life, update) { this.scene.add(obj); this.fx.push({ obj, life, t: 0, update }); }
@@ -1372,7 +1689,7 @@ export class Battle {
     this.bannerTO = setTimeout(() => b.classList.remove('show'), ms);
   }
   announce(u, text) { this.float(u.pos, text, '#ff6b9a', 1.5, false, true); }
-  skillName(u, a) { this.float(u.pos, a.name, typeColor(a.type), 1.05); }
+  skillName(u, a) { if (u.isLeader) this.float(u.pos, a.name, typeColor(a.type), 1.05); }
   flash(color) {
     const f = this.$('.b-flash');
     f.style.background = color; f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
@@ -1429,7 +1746,7 @@ export class Battle {
       else if (u.formKey === 'branch') { const k = 1 + Math.max(0, Math.sin(now * 6)) * 0.12; u.mat.color.setRGB(k, k, k); }
       else u.mat.color.setRGB(1, 1, 1);
       u.glow.material.opacity = (u.auraOp || 0) * (0.75 + Math.sin(now * 5) * 0.25);
-      u.ring.material.color.set(u.team === 'ally' ? (u.isLeader ? 0xffd34f : u.summoned ? 0xaaffcc : 0x4fc3ff) : u.role === 'boss' ? 0xff2a6a : 0xff5a4f).multiplyScalar(u.isLeader || u.role === 'boss' ? 1.6 : 1.2);
+      u.ring.material.color.set(u.team === 'ally' ? (u.isLeader ? 0xffd34f : u.owner ? 0xff8ae0 : u.summoned ? 0xaaffcc : 0x4fc3ff) : u.role === 'boss' ? 0xff2a6a : 0xff5a4f).multiplyScalar(u.isLeader || u.role === 'boss' ? 1.6 : 1.2);
       u.ring.rotation.z += real * (u.formKey === 'branch' ? 3 : 0.5);
       if (u.hpFill) {
         u.hpBg.position.copy(u.sprite.position).addScaledVector(screenUp, u.sprite.scale.y + 0.18);

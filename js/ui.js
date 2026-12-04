@@ -12,6 +12,7 @@ import { itemIcon, navIcon, kindIcon, statIcon, moveArt, effectArt, magicCircle 
 import * as SFX from './sfx.js';
 import * as BGM from './bgm.js';
 import { DATA } from './db.js';
+import { Room, coopReady, sbConfig, saveSbConfig, isLocalMode, newCode, MAX_PLAYERS } from './coop.js';
 
 const app = document.getElementById('app');
 let current = 'title';
@@ -64,7 +65,7 @@ function header() {
 function nav() {
   const badge = SV.claimableCount();
   const items = [['home', 'ホーム'], ['stages', 'ステージ'], ['chars', 'キャラ'], ['cards', 'カード'], ['gacha', 'ガチャ'], ['missions', 'ミッション']];
-  const on = { charDetail: 'chars', party: 'chars', shop: 'gacha', settings: 'home' }[current] || current;
+  const on = { charDetail: 'chars', party: 'chars', shop: 'gacha', settings: 'home', coop: 'home' }[current] || current;
   return `<nav class="bottomnav">${items.map(([k, n]) => `<button data-go="${k}" class="${on === k ? 'on' : ''}">${navIcon(k)}<span>${n}</span>${k === 'missions' && badge ? `<em>${badge}</em>` : ''}</button>`).join('')}</nav>`;
 }
 function page(inner, cls = '') {
@@ -76,7 +77,7 @@ export function go(screen, arg) {
   current = screen;
   window.scrollTo(0, 0);
   if (screen !== 'title') BGM.play('home');
-  ({ title, home, stages, party, chars, charDetail, cards, gacha, missions, shop, settings })[screen](arg);
+  ({ title, home, stages, party, chars, charDetail, cards, gacha, missions, shop, settings, coop })[screen](arg);
 }
 app.addEventListener('click', (e) => {
   const g = e.target.closest('[data-go]');
@@ -172,6 +173,7 @@ function home() {
       <button class="tile" data-go="cards">${navIcon('cards')}<b>カード</b><small>強化・限界突破</small></button>
       <button class="tile" data-go="shop">${navIcon('shop')}<b>交換所</b><small>${ico('ticket')}${fmt(s.gpt)}pt</small></button>
       <button class="tile" data-go="missions">${navIcon('missions')}<b>ミッション</b><small>${SV.claimableCount() ? `<em class="dot">${SV.claimableCount()}件 受取可</em>` : 'デイリー・実績'}</small></button>
+      <button class="tile coop-tile" data-go="coop">${navIcon('party')}<b>協力プレイ</b><small>2〜3人で一緒に戦う</small></button>
       <button class="tile" data-go="settings">${navIcon('settings')}<b>設定</b><small>遊び方・音量</small></button>
     </section>
     <section class="mats glass">${MAT_KEYS.map((k) => `<span title="${SV.MAT_NAMES[k]}">${ico(k)}<b>${fmt(s.mats[k])}</b><small>${SV.MAT_NAMES[k]}</small></span>`).join('')}</section>
@@ -297,12 +299,13 @@ function startBattle(st, hard) {
   }
 }
 
-function result(st, hard, r, out, before) {
+function result(st, hard, r, out, before, coopIds) {
   current = 'result';
   const s = S();
+  const ids = coopIds || s.party;
   SFX.play(r.win ? 'win' : 'lose');
   setTimeout(() => { if (current === 'result') BGM.play(r.win ? 'victory' : 'home'); }, r.win ? 1200 : 1800);
-  const lead = CHARS[s.party[0]];
+  const lead = CHARS[ids[0]];
   app.innerHTML = `<div class="bg-fx"></div><div class="result ${r.win ? 'win' : 'lose'}">
     <div class="res-pt">${portraitHTML(lead, 'hero')}</div>
     <div class="res-body">
@@ -310,7 +313,7 @@ function result(st, hard, r, out, before) {
     ${r.win ? `<div class="big-stars">${[0, 1, 2].map((i) => `<i class="${r.stars > i ? 'on' : ''}" style="--d:${0.3 + i * 0.25}s">★</i>`).join('')}</div>
       <div class="star-cond"><span class="${r.stars >= 1 ? 'ok' : ''}">クリア</span><span class="${out && r.stars >= 2 ? 'ok' : ''}">誰も倒れない</span><span class="${r.stars >= 3 ? 'ok' : ''}">2分30秒以内</span></div>` : '<p>キャラを育成・カードを編成して再挑戦しよう！</p>'}
     <div class="res-stats"><span>TIME <b>${Math.floor(r.time / 60)}:${String(Math.floor(r.time % 60)).padStart(2, '0')}</b></span><span>撃破 <b>${r.kills}</b></span><span>分岐 <b>${r.branch}</b></span><span>必殺 <b>${r.ult}</b></span><span>最大 <b>${r.combo || 0}</b> HIT</span></div>
-    ${r.win ? `<div class="res-chars">${s.party.map((id, i) => {
+    ${r.win ? `<div class="res-chars">${ids.map((id, i) => {
       const cs = s.chars[id], b = before[id];
       const pct = Math.min(100, (cs.exp / expToNext(cs.lv)) * 100);
       return `<div class="rc" style="--d:${0.2 + i * 0.15}s">${portraitHTML(CHARS[id], 'mini')}<div class="rc-i"><div>${esc(CHARS[id].name)}</div>
@@ -319,10 +322,11 @@ function result(st, hard, r, out, before) {
       <div class="rewards center">${rewardHTML({ coin: out.mats.coin, s: out.mats.s, m: out.mats.m, l: out.mats.l, crystal: out.mats.crystal, ink: out.mats.ink, wish: out.wish })}${out.first ? `<span class="cost first">${ico('gem')}${out.mats.firstGems} 初回</span>` : ''}</div>
       ${out.newChar ? `<div class="newchar">${portraitHTML(CHARS[out.newChar], 'mini')}<b>${esc(CHARS[out.newChar].name)}</b> が仲間になった！</div>` : ''}
       ${out.drops.length ? `<div class="card-row">${out.drops.map((c) => cardTile(c)).join('')}</div>` : ''}` : ''}
-    <div class="row center"><button class="btn" data-go="home">ホーム</button>
-      <button class="btn" id="retry">もう一度</button><button class="btn primary" data-go="stages">ステージ選択</button></div></div></div>`;
+    <div class="row center">${coopIds ? `<button class="btn primary" data-go="coop">${navIcon('party')}ルームに戻る</button>` : `<button class="btn" data-go="home">ホーム</button>
+      <button class="btn" id="retry">もう一度</button><button class="btn primary" data-go="stages">ステージ選択</button>`}</div></div></div>`;
   if (r.win && Object.values(out.ups).some((n) => n > 0)) setTimeout(() => SFX.play('levelup'), 900);
-  document.getElementById('retry').onclick = () => startBattle(st, hard);
+  const rt = document.getElementById('retry');
+  if (rt) rt.onclick = () => startBattle(st, hard);
 }
 
 // ---------- 編成 ----------
@@ -730,6 +734,187 @@ function settings() {
   document.getElementById('imp').onclick = () => { try { SV.importSave(ta.value); toast('読み込みました'); go('home'); } catch (e) { toast('読み込み失敗：' + esc(e.message)); } };
   document.getElementById('rst').onclick = () => { if (confirm('セーブデータを初期化します。元に戻せません。よろしいですか？')) { SV.reset(); toast('初期化しました'); go('home'); } };
 }
+
+// ---------- 協力プレイ ----------
+let room = null;
+const COOP_NAME = 'zenkai_kiseki_at_coop_name';
+const coopName = () => localStorage.getItem(COOP_NAME) || `プレイヤー${Math.floor(Math.random() * 900 + 100)}`;
+let coopChar = null;
+// 連れて行くキャラの育成状態・装備カードをそのまま渡す（相手側でも同じ戦力のキャラを作れる）
+function loadoutOf(id) {
+  const s = S(), cs = s.chars[id];
+  const cards = {};
+  for (const uid of Object.values(cs.slots || {})) if (uid != null && s.cards[uid]) cards[uid] = s.cards[uid];
+  return JSON.parse(JSON.stringify({ charId: id, cs, cards }));
+}
+const specOf = (lo) => buildSpec({ chars: { [lo.charId]: lo.cs }, cards: lo.cards || {} }, lo.charId);
+const loPower = (lo) => specPower(specOf(lo));
+function myCoopChar() {
+  const s = S();
+  if (!coopChar || !s.chars[coopChar]) coopChar = s.party[0];
+  return coopChar;
+}
+// ホスト：3人に満たない分は自分の編成からAIで連れて行く
+function fillLoadouts(members) {
+  const used = new Set(members.map((m) => m.loadout.charId));
+  return S().party.filter((id) => !used.has(id)).slice(0, Math.max(0, 3 - members.length)).map(loadoutOf);
+}
+function coopHandlers() {
+  return {
+    update: () => { if (current === 'coop') coop(); },
+    start: (m) => startCoopBattle(m),
+    closed: (reason) => {
+      room = null;
+      if (battle) { battle.destroy(); battle = null; }
+      if (reason) toast(esc(reason));
+      if (['coop', 'battle', 'result'].includes(current)) go('coop');
+    },
+  };
+}
+async function openRoom(host, code) {
+  const name = (document.getElementById('cpName')?.value || coopName()).slice(0, 12);
+  localStorage.setItem(COOP_NAME, name);
+  const lo = loadoutOf(myCoopChar());
+  const r = new Room({ code, host, name, loadout: lo, power: loPower(lo), handlers: coopHandlers() });
+  room = r;
+  coop();
+  try {
+    await r.open();
+    if (host) { const nx = nextStage() || STAGES[0]; r.setStage({ id: nx.id, hard: false }); }
+    if (current === 'coop') coop();
+  } catch (e) {
+    console.error(e);
+    room = null;
+    toast('接続できませんでした：' + esc(e.message || e));
+    if (current === 'coop') coop();
+  }
+}
+function coopStageOptions(sel) {
+  const s = S();
+  return CHAPTERS.map((ch) => {
+    const list = ch.stages.filter((st) => stageUnlocked(st));
+    if (!list.length) return '';
+    return `<optgroup label="${esc(ch.name)}">${list.map((st) => `<option value="${st.id}" ${sel === st.id ? 'selected' : ''}>${esc(st.num || '')} ${esc(st.name)}${s.stages[st.id]?.n ? ' ★' : ''}</option>`).join('')}</optgroup>`;
+  }).join('');
+}
+function coop() {
+  const s = S();
+  const owned = Object.keys(s.chars).sort((a, b) => powerOf(b) - powerOf(a));
+  const charSel = (id) => `<select id="cpChar">${owned.map((c) => `<option value="${c}" ${c === id ? 'selected' : ''}>${esc(CHARS[c].name)}（Lv${s.chars[c].lv}・戦力${fmt(powerOf(c))}）</option>`).join('')}</select>`;
+  if (!room) {
+    const cfg = sbConfig();
+    page(pageTitle('party', '協力プレイ', '2〜3人で同じステージに挑む（エリア1〜20）') + (coopReady() ? '' : `
+      <section class="glass pad coop-setup"><h3>接続先の設定（Supabase）</h3>
+        <p class="small muted">協力プレイは Supabase の Realtime でつながります。Supabase のプロジェクト設定 → API の「Project URL」と「anon public」キーを入れてください（このブラウザに保存されます）。</p>
+        <label class="opt">Project URL<input id="sbUrl" placeholder="https://xxxx.supabase.co" value="${esc(cfg.url)}"></label>
+        <label class="opt">anon キー<input id="sbKey" placeholder="eyJhbGciOi..." value="${esc(cfg.key)}"></label>
+        <div class="row end"><button class="btn primary" id="sbSave">保存</button></div></section>`) + `
+      <section class="glass pad coop-lobby ${coopReady() ? '' : 'disabled'}">
+        <label class="opt">プレイヤー名<input id="cpName" maxlength="12" value="${esc(coopName())}"></label>
+        <label class="opt">連れて行くキャラ${charSel(myCoopChar())}</label>
+        <div class="coop-actions">
+          <button class="btn big primary shine" id="cpCreate">${navIcon('party')}ルームを作る</button>
+          <div class="coop-join"><input id="cpCode" maxlength="5" placeholder="ルームコード" autocomplete="off"><button class="btn big" id="cpJoin">参加</button></div>
+        </div>
+        <ul class="small muted coop-note"><li>ルームを作るとコードが出ます。友だちに伝えて「参加」してもらいましょう（最大3人）。</li>
+        <li>ステージはルームを作った人（ホスト）が、自分が解放済みのステージから選びます。3人に満たない分はホストの編成からAIが参加します。</li>
+        <li>報酬は各自が受け取り、経験値は連れて行ったキャラに入ります。まだ解放していないステージをクリアしても、クリア記録は付きません。</li></ul>
+        ${isLocalMode() ? '<p class="small">テストモード：同じブラウザの別タブとつながります</p>' : ''}
+      </section>`, 'coop');
+    const sv = document.getElementById('sbSave');
+    if (sv) sv.onclick = () => { saveSbConfig(document.getElementById('sbUrl').value, document.getElementById('sbKey').value); toast('保存しました'); coop(); };
+    document.getElementById('cpChar').onchange = (e) => { coopChar = e.target.value; };
+    document.getElementById('cpCreate').onclick = () => { if (coopReady()) openRoom(true, newCode()); else toast('先に接続先を設定してください'); };
+    const code = document.getElementById('cpCode');
+    code.oninput = () => { code.value = code.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); };
+    document.getElementById('cpJoin').onclick = () => {
+      if (!coopReady()) { toast('先に接続先を設定してください'); return; }
+      if (code.value.length !== 5) { toast('5文字のルームコードを入れてください'); return; }
+      openRoom(false, code.value);
+    };
+    return;
+  }
+  const r = room;
+  const st = r.stage && STAGES.find((x) => x.id === r.stage.id);
+  const fill = r.isHost ? fillLoadouts(r.members) : [];
+  const total = r.members.reduce((n, m) => n + (m.power || 0), 0) + fill.reduce((n, lo) => n + loPower(lo), 0);
+  const need = st ? stagePower(st, r.stage.hard) : 0;
+  const slots = [...r.members.map((m) => ({ m })), ...fill.map((lo) => ({ lo }))];
+  while (slots.length < MAX_PLAYERS) slots.push({});
+  page(pageTitle('party', '協力プレイ', r.isHost ? 'あなたがホストです' : 'ホストの出撃を待っています') + `
+    <section class="coop-code glass"><span>ルームコード</span><b>${esc(r.code)}</b><button class="btn sm" id="cpCopy">コピー</button>${r.tr ? '' : '<small class="muted">接続中…</small>'}</section>
+    <div class="coop-members">${slots.map(({ m, lo }) => {
+      if (m) { const c = CHARS[m.loadout.charId]; return `<div class="cm-slot ${m.pid === r.pid ? 'me' : ''}">${m.host ? '<span class="cm-host">HOST</span>' : ''}${portraitHTML(c, 'mid')}<div class="cm-name">${esc(m.name)}${m.pid === r.pid ? '<small>あなた</small>' : ''}</div><div class="cm-char">${esc(c.name)} Lv${m.loadout.cs.lv}</div>${powerBadge(m.power || 0)}</div>`; }
+      if (lo) { const c = CHARS[lo.charId]; return `<div class="cm-slot ai">${portraitHTML(c, 'mid')}<div class="cm-name">AI</div><div class="cm-char">${esc(c.name)} Lv${lo.cs.lv}</div>${powerBadge(loPower(lo))}</div>`; }
+      return `<div class="cm-slot empty"><div class="cm-wait">募集中</div><small>${r.isHost ? '空きはあなたの編成からAIが参加' : 'ホストの編成からAIが参加'}</small></div>`;
+    }).join('')}</div>
+    <div class="party-total glass"><span>${r.isHost ? '総戦力' : '参加者の戦力'}</span><b>${fmt(total)}</b>${st ? `<small class="rec ${powerJudge(total, need)}">推奨 ${fmt(need)}</small>` : ''}</div>
+    <section class="glass pad">
+      <h3>ステージ</h3>
+      ${r.isHost ? `<div class="coop-stage"><select id="cpStage">${coopStageOptions(r.stage?.id)}</select>
+        <label class="chk"><input type="checkbox" id="cpHard" ${r.stage?.hard ? 'checked' : ''} ${st && s.stages[st.id]?.n ? '' : 'disabled'}> HARD</label></div>`
+        : st ? `<div class="coop-stage-view" style="${scenery(st.chapterKey)}"><small>${esc(st.chapterName)} ${esc(st.num || '')}</small><b>${esc(st.name)}</b>${r.stage.hard ? '<span class="hd">HARD</span>' : ''}</div>` : '<p class="muted small">ホストがステージを選んでいます…</p>'}
+      ${st ? `<p class="small muted">敵Lv ${stageWaves(st, r.stage.hard).lv}${st.boost ? `（能力+${Math.round(st.boost * 100)}%）` : ''} ・ BOSS ${esc(CHARS[st.boss].name)} ・ 推奨戦力 ${fmt(need)}</p>` : ''}
+      <label class="opt">連れて行くキャラ${charSel(r.me.loadout.charId)}</label>
+    </section>
+    <div class="row end"><button class="btn" id="cpLeave">退出</button>${r.isHost ? `<button class="btn big primary shine" id="cpGo" ${r.tr ? '' : 'disabled'}>${navIcon('sortie')}出撃！</button>` : ''}</div>`, 'coop');
+  document.getElementById('cpCopy').onclick = () => { navigator.clipboard?.writeText(r.code); toast('コピーしました'); };
+  document.getElementById('cpLeave').onclick = () => { r.close(); room = null; coop(); };
+  document.getElementById('cpChar').onchange = async (e) => { coopChar = e.target.value; const lo = loadoutOf(coopChar); await r.updateMe({ loadout: lo, power: loPower(lo) }); coop(); };
+  if (r.isHost) {
+    document.getElementById('cpStage').onchange = (e) => r.setStage({ id: e.target.value, hard: false });
+    document.getElementById('cpHard').onchange = (e) => r.setStage({ id: r.stage.id, hard: e.target.checked });
+    const g = document.getElementById('cpGo');
+    if (g) g.onclick = () => {
+      if (!r.stage) return;
+      const msg = { t: 'start', stage: r.stage, roster: r.members.map((m) => ({ pid: m.pid, name: m.name, lo: m.loadout })), fill: fillLoadouts(r.members) };
+      r.send(msg);
+      startCoopBattle(msg);
+    };
+  }
+}
+function startCoopBattle(msg) {
+  const r = room;
+  if (!r) return;
+  closeModal();
+  document.querySelector('.summon')?.remove();
+  const st = STAGES.find((x) => x.id === msg.stage.id);
+  if (!st) { toast('ステージが見つかりません（データの版が違う可能性があります）'); return; }
+  const hard = !!msg.stage.hard;
+  const units = [...msg.roster.map((x) => ({ pid: x.pid, name: x.name, lo: x.lo })), ...msg.fill.map((lo) => ({ pid: null, name: '', lo }))].slice(0, 3);
+  const mine = units.find((u) => u.pid === r.pid);
+  if (!mine) return; // 出撃後に入った人は次の出撃から
+  if (battle) { battle.destroy(); battle = null; }
+  current = 'battle';
+  BGM.play('battle', 0.6);
+  app.innerHTML = '<div class="battle-wrap" id="battleWrap"></div>';
+  const wrap = document.getElementById('battleWrap');
+  const myChar = mine.lo.charId;
+  try {
+    battle = new Battle(wrap, {
+      party: units.map((u) => specOf(u.lo)), stage: st, waves: stageWaves(st, hard), settings: S().settings,
+      net: { role: r.isHost ? 'host' : 'guest', me: r.pid, owners: units.map((u) => u.pid), names: units.map((u) => u.name), send: (m) => r.send(m) },
+      onEnd: (res) => {
+        battle?.destroy(); battle = null;
+        r.handlers.battle = null; r.handlers.left = null;
+        if (res.left) { r.close(); room = null; go('coop'); return; }
+        const s = S();
+        SV.count('kills', res.kills); SV.count('branch', res.branch); SV.count('ult', res.ult);
+        const before = { [myChar]: { lv: s.chars[myChar].lv, exp: s.chars[myChar].exp } };
+        const out = SV.applyBattleResult(st, hard, res, { party: [myChar], noRecord: !r.isHost && !stageUnlocked(st) });
+        result(st, hard, res, out, before, [myChar]);
+      },
+    });
+    r.handlers.battle = (m) => battle?.onNet(m);
+    r.handlers.left = (pid) => battle?.netLeft(pid);
+  } catch (e) {
+    console.error(e);
+    toast('3D表示の初期化に失敗しました（WebGL非対応の可能性）');
+    go('coop');
+  }
+}
+
+window.addEventListener('pagehide', () => room?.close());
 
 export function boot() {
   SV.load();
